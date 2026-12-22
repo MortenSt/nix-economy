@@ -116,7 +116,7 @@ Click **Logistics** to open a route, cargo and fuel planner in its own window. E
 
 **It learns as you play.** Places you visit, ships you fly, contract titles and commodities are added to the lists by themselves. With **Pick-up points from Game.log** on, it also learns the named destinations in your contracts and, the first time you complete a pick-up or drop-off, the name of that place. Old logs in the game's `logbackups` folder are read once, so you start with what you have done before.
 
-**From the Game.** With **Pick-up points from Game.log** on, the contracts you accept appear in the *From the Game* panel with their cargo, pick-ups and drop-offs. Click **FILL FORM**, type the reward (the log doesn't say it) and click **ADD TO MANIFEST**. A pick-up or drop-off the app can't name yet is shown in yellow, for example *near Daymar*; you can type the right name in the form.
+**From the Game.** With **Pick-up points from Game.log** on, the contracts you accept appear in the *From the Game* panel with their cargo, pick-ups and drop-offs. The panel also shows how many of your 10 contract slots are in use. Click **FILL FORM**, type the reward (the log doesn't say it) and click **ADD TO MANIFEST**. A pick-up or drop-off the app can't name yet is shown in yellow, for example *near Daymar*; you can type the right name in the form.
 
 - It opens in **Microsoft Edge** (or Chrome) as an app window, without tabs or an address bar. Edge comes with Windows 10 and 11.
 - The page is served by N.I.X. Economy itself, only on your own PC (`http://127.0.0.1:47290`). Keep N.I.X. Economy open while you use it.

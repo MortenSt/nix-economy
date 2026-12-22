@@ -408,7 +408,7 @@
             </div>
 
             <div class="panel">
-                <h3>Active Contracts & Dev Feedback</h3>
+                <h3>Active Contracts & Dev Feedback <span id="contractCount" class="nix-hint"></span></h3>
                 <div id="manifestList">
                     <p style="color:#666; font-style:italic; padding:10px;">No active contracts.</p>
                 </div>
@@ -460,6 +460,7 @@
         };
 
         const HULLC_SAFE = "MISC Hull C (safe config)";
+        const MAX_ACTIVE_CONTRACTS = 10;   // the game lets you hold at most 10 active contracts
         let nixShips = [{name:"MISC Hull C", scu:4608, flown:false}];   // replaced by what N.I.X. Economy knows
         let nixTitles = [];
         const esc = v => String(v ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
@@ -730,6 +731,8 @@
                 };
                 const p = getPoints('pickupContainer'); const d = getPoints('dropContainer');
                 if(p.t === 0 || d.t === 0) { alert("Add Pickups/Drops, each with a location, commodity and SCU."); return; }
+                const active = appState.contracts.filter(c => c.totalSCU - c.droppedOff > 0).length;
+                if (active >= MAX_ACTIVE_CONTRACTS && !confirm(`You already have ${active} active contracts, and the game allows at most ${MAX_ACTIVE_CONTRACTS}. Add anyway?`)) return;
                 if(p.t !== d.t) { if(!confirm(`Pickup Total (${p.t}) != Drop Total (${d.t}). Proceed?`)) return; }
                 for(let comm in p.commMap) { if(p.commMap[comm] !== d.commMap[comm]) { if(!confirm(`Commodity Mismatch: ${comm}. Proceed?`)) return; } }
                 let summaryComms = []; for(let comm in p.commMap) { summaryComms.push({name: comm, scu: p.commMap[comm]}); }
@@ -767,6 +770,10 @@
             
             window.renderManifest = function() {
                 const listEl = document.getElementById('manifestList'); listEl.innerHTML = "";
+                const active = appState.contracts.filter(c => c.totalSCU - c.droppedOff > 0).length;
+                const countEl = document.getElementById('contractCount');
+                countEl.textContent = `· ${active} / ${MAX_ACTIVE_CONTRACTS}`;
+                countEl.style.color = active > MAX_ACTIVE_CONTRACTS ? "var(--sc-alert)" : active === MAX_ACTIVE_CONTRACTS ? "var(--sc-warning)" : "";
                 appState.contracts.forEach(c => {
                     let commsHtml = ""; c.commodities.forEach(cm => { commsHtml += `<span class="comm-pill">${cm.scu} ${esc(cm.name)}</span>`; });
                     if(!c.feedback) c.feedback = { status: "pending", issues: [], notes: "" };
@@ -1040,8 +1047,9 @@
                 }
                 const added = new Set(appState.contracts.map(c => c.missionId).filter(Boolean));
                 const shown = gameContracts.filter(c => !added.has(c.id) && !appState.dismissedMissions.includes(c.id));
-                if (!shown.length) { list.innerHTML = `<p style="color:#888; font-size:0.85rem;">No new contracts. Accept one in the game and it shows up here.</p>`; return; }
-                list.innerHTML = shown.map(c => {
+                const openInGame = `<p class="nix-hint" style="margin:0 0 8px;">Open in the game: ${gameContracts.length} / ${MAX_ACTIVE_CONTRACTS} contracts</p>`;
+                if (!shown.length) { list.innerHTML = openInGame + `<p style="color:#888; font-size:0.85rem;">No new contracts. Accept one in the game and it shows up here.</p>`; return; }
+                list.innerHTML = openInGame + shown.map(c => {
                     const legs = c.drops.length ? c.drops.map(d => `<div class="leg">${d.scu ? d.scu.toLocaleString() + " SCU " : ""}${esc(d.commodity || "cargo")}: <span class="${(d.from ? "" : "unknown")}">${esc(d.from || "pick-up ?")}</span> → <span class="${d.known ? "" : "unknown"}">${esc(d.place)}</span></div>`).join("")
                                            : c.pickups.map(p => `<div class="leg">Pick-up: ${esc(p.place)}</div>`).join("");
                     return `<div class="game-card"><b>${esc(c.title)}</b>${c.company ? ` <span style="color:#888;">· ${esc(c.company)}</span>` : ""}${legs}
