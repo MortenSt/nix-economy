@@ -118,5 +118,7 @@
   "pickup_surface": "{body} (surface)",
   "pickup_near": "près de {body}",
   "game_log_title": "Game.log",
-  "game_log_choose": "Game.log est introuvable aux emplacements habituels.\nChoisissez Game.log dans le dossier LIVE de Star Citizen."
+  "game_log_choose": "Game.log est introuvable aux emplacements habituels.\nChoisissez Game.log dans le dossier LIVE de Star Citizen.",
+  "btn_logistics": "Logistique",
+  "logistics_error": "N.I.X. Logistics n’a pas pu démarrer : le port {port} de ce PC est utilisé par un autre programme."
 }

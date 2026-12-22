@@ -16,7 +16,9 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import gamelog
 import history
 import i18n
-from economy_core import Database, Reader, Tracker, load_config, save_config
+from knowledge import Knowledge
+import logistics_window
+from economy_core import APP_DIR, Database, Reader, Tracker, load_config, save_config
 from i18n import fmt_number, t
 
 UI_SCALES = [0.75, 0.8, 0.9, 1.0, 1.25, 1.5, 2.0]   # quick choices in the size menu
@@ -60,6 +62,9 @@ class App:
             self.root.after(50, self._apply_titlebar)
         self.root.after(150, self._fit_height)
 
+        # places, ships and contract titles learned while you play; read by N.I.X. Logistics
+        self.knowledge = Knowledge(os.path.join(APP_DIR, "knowledge.json"))
+        logistics_window.set_provider(self._logistics_state)
         self.tracker = Tracker(self.db, notify=lambda kind, data: self.messages.put((kind, data)))
         self.reader = Reader(self.tracker, self._get_passphrase, notify=lambda kind, data: self.messages.put((kind, data)))
         self.reader.start()
@@ -183,6 +188,7 @@ class App:
         ttk.Button(buttons, text=t("btn_history"), command=self.show_history).pack(side="left")
         ttk.Button(buttons, text=t("btn_end_session"), command=self.end_session).pack(side="left", padx=self.px(6))
         ttk.Button(buttons, text=t("btn_passphrase"), command=self.ask_passphrase).pack(side="left")
+        ttk.Button(buttons, text=t("btn_logistics"), command=self.open_logistics).pack(side="left", padx=(self.px(6), 0))
         self.on_top = tk.BooleanVar(value=bool(self.cfg.get("always_on_top", False)))
         options = tk.Frame(body, bg=BG)
         options.pack(fill="x", padx=self.px(14), pady=(0, self.px(4)))
@@ -402,6 +408,9 @@ class App:
 
     def _on_status(self, d):
         self.last["status"] = d
+        self.knowledge.set_player(d.get("player"))
+        self.knowledge.learn_ship(d.get("vehicle"))
+        self.knowledge.learn_location((d.get("location") or "").split(" › "))
         self.balance.config(text=f"{fmt_number(d['balance'])} aUEC")
         parts = [d.get("player", ""), d.get("location", "")]
         if d.get("vehicle"):
@@ -410,6 +419,8 @@ class App:
 
     def _on_contract(self, c):
         self.last["contract"] = c if c else "none"
+        if c and self.game_log:
+            self.game_log.note_tracked(c.get("id"), c.get("objective"))
         if not c:
             self.contract.config(text=t("no_contract"), fg=MUTED)
             return
@@ -479,6 +490,16 @@ class App:
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(t("history_title"), t("history_error", error=e), parent=self.root)
 
+    def _logistics_state(self):
+        """What N.I.X. Logistics reads (called from the local web server's thread)."""
+        watcher = self.game_log
+        return {"knowledge": self.knowledge.export(),
+                "game_log": {"enabled": watcher is not None, "contracts": watcher.contracts() if watcher else []}}
+
+    def open_logistics(self):
+        if not logistics_window.open_window():
+            messagebox.showerror(t("btn_logistics"), t("logistics_error", port=logistics_window.PORT), parent=self.root)
+
     def end_session(self):
         if self.tracker.session_id is None:
             messagebox.showinfo(t("session_title"), t("no_session"), parent=self.root)
@@ -525,7 +546,7 @@ class App:
                 return False
             self.cfg["game_log_path"] = path
             save_config(self.cfg)
-        self.game_log = gamelog.GameLogWatcher(path)
+        self.game_log = gamelog.GameLogWatcher(path, self.knowledge)
         self.game_log.start()
         self.root.after(3000, self._refresh_pickup)
         return True
@@ -617,6 +638,7 @@ class App:
         self.reader.join(timeout=2)
         if self.game_log:
             self.game_log.stop()
+        self.knowledge.save()
         session = self.tracker.end_session(closing=True)
         if session:
             self.show_summary(session)

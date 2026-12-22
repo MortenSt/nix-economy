@@ -37,7 +37,7 @@ if not exist gen mkdir gen
 "%BPY%" -m grpc_tools.protoc -Iproto --python_out=gen --grpc_python_out=gen proto\sc\game\telemetry\v1\api.proto proto\sc\game\telemetry\v1\types.proto
 if errorlevel 1 exit /b 1
 
-"%BPY%" -m PyInstaller --noconfirm --clean --windowed --name NIX-Economy --paths gen --add-data "lang;lang" --add-data "vendor;vendor" nix_economy.pyw
+"%BPY%" -m PyInstaller --noconfirm --clean --windowed --name NIX-Economy --paths gen --add-data "lang;lang" --add-data "vendor;vendor" --add-data "logistics;logistics" nix_economy.pyw
 if errorlevel 1 (
   echo Build failed.
   exit /b 1

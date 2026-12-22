@@ -118,5 +118,7 @@
   "pickup_surface": "{body} (overflaten)",
   "pickup_near": "nær {body}",
   "game_log_title": "Game.log",
-  "game_log_choose": "Fant ikke Game.log på de vanlige stedene.\nVelg Game.log i LIVE-mappen til Star Citizen."
+  "game_log_choose": "Fant ikke Game.log på de vanlige stedene.\nVelg Game.log i LIVE-mappen til Star Citizen.",
+  "btn_logistics": "Logistikk",
+  "logistics_error": "N.I.X. Logistics kunne ikke starte: port {port} på denne PC-en brukes av et annet program."
 }

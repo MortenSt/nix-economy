@@ -118,5 +118,7 @@
   "pickup_surface": "{body} (Oberfläche)",
   "pickup_near": "nahe {body}",
   "game_log_title": "Game.log",
-  "game_log_choose": "Game.log wurde an den üblichen Orten nicht gefunden.\nWähle Game.log im LIVE-Ordner von Star Citizen."
+  "game_log_choose": "Game.log wurde an den üblichen Orten nicht gefunden.\nWähle Game.log im LIVE-Ordner von Star Citizen.",
+  "btn_logistics": "Logistik",
+  "logistics_error": "N.I.X. Logistics konnte nicht starten: Port {port} auf diesem PC wird von einem anderen Programm benutzt."
 }

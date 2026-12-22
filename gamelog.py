@@ -1,22 +1,30 @@
-"""Optional: finds the pick-up point of a contract in Star Citizen's own Game.log.
+"""Optional: reads contract details from Star Citizen's own Game.log.
 
 The telemetry API only gives the contract's top objective (usually the drop-off). When a contract is accepted,
-the game writes an objective marker for the pick-up to Game.log: the parent body's entity id and a position
-relative to that body. The log also names each body when it loads ("Planet 'OOC_Stanton_3_ArcCorp' (entity N)").
-From the body and the height above its surface, the pick-up can be named:
-  * in orbit around one of Stanton's planets -> that planet's orbital station (e.g. Baijini Point)
-  * on or near the surface                   -> "<body> (surface)"
-  * a body without known data                -> "near <body>"
+the game writes to Game.log:
+  * the contract's title, company and internal name
+  * one marker per pick-up and drop-off: the parent body's entity id and a position relative to that body
+  * "New Objective" notices: "Deliver 0/974 SCU of Hydrogen to Port Tressler", "Collect X From Y"
+  * the bodies' names when they load ("Planet 'OOC_Stanton_3_ArcCorp' (entity N)")
+  * when an objective is completed, and when a contract ends
+
+From that, pick-up and drop-off points get names. A position that a notice names is learned directly. When a
+pick-up or drop-off is completed, the place telemetry says you are at is tied to that position (see knowledge.py).
+Old logs in logbackups/ are read once, to learn the places and titles in them.
 
 This reads a local log file that the game writes anyway. It only reads it, and only when the player turns the
 option on. Game.log is not one of the interfaces RSI designates for third-party tools; see README.
 """
+import calendar
+import glob
 import math
 import os
 import re
 import string
 import threading
 import time
+
+from knowledge import company_name
 
 # Bodies whose radius (km) and orbital station are known. Moons have no orbital station.
 BODIES = {
@@ -26,19 +34,30 @@ BODIES = {
     "microTech": (1000, "Port Tressler"),   # the log writes "Microtech"; names are compared ignoring case
 }
 ORBIT_MARGIN_KM = 40   # more than this above the surface counts as "in orbit"
+LIVE_WINDOW_S = 60     # only lines this fresh are tied to where telemetry says you are now
 
+RE_TIME = re.compile(r"^<(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)")
 RE_PLANET = re.compile(r"Planet '([^']+)' \(entity (\d+)\)")
-RE_ACCEPTED = re.compile(r'Added notification "Contract Accepted:\s+(.+?): "\s.*?MissionId: \[([0-9a-f-]{36})\]')
+RE_ACCEPTED = re.compile(r'Added notification "Contract Accepted:\s+(.+?)\s*: "\s.*?MissionId: \[([0-9a-f-]{36})\]')
 RE_ENDED = re.compile(r"<MissionEnded> Received MissionEnded push message for: mission_id ([0-9a-f-]{36})")
-RE_MARKER = re.compile(r"CreateMarker> Creating objective marker: missionId \[([0-9a-f-]{36})\].*?"
-                       r"contractDefinitionId\[([^\]]*)\], objectiveId \[(pickup|dropoff)_[^\]]*\].*?"
+RE_MARKER = re.compile(r"CreateMarker> Creating objective marker: missionId \[([0-9a-f-]{36})\], "
+                       r"generator name \[([^\]]*)\], contract \[([^\]]*)\], contractDefinitionId\[([^\]]*)\], "
+                       r"objectiveId \[((pickup|dropoff)_[^\]]*)\].*?"
                        r"zoneHostId \[(\d+)\], position \[x: (-?[\d.]+), y: (-?[\d.]+), z: (-?[\d.]+)\]")
-RE_NEW_OBJECTIVE = re.compile(r'Added notification "New Objective: (.+?): "\s.*?MissionId: \[([0-9a-f-]{36})\]')
+RE_NEW_OBJECTIVE = re.compile(r'Added notification "New Objective: (.+?): "\s.*?MissionId: \[([0-9a-f-]{36})\]'
+                              r"(?:, ObjectiveId: \[([^\]]*)\])?")
+RE_UPSERT = re.compile(r"ObjectiveUpserted push message for: mission_id ([0-9a-f-]{36}) - objective_id (\S+) - "
+                       r"state MISSION_OBJECTIVE_STATE_(\w+)")
+RE_DELIVER = re.compile(r"Deliver (\d+)\s*/\s*(\d+) SCU of (.+?) to (.+)$", re.I)
+RE_COLLECT = re.compile(r"Collect (.+?) From (.+)$", re.I)
+RE_DELIVER_ITEM = re.compile(r"Deliver (.+?) To (.+)$")
+RE_ON_BODY = re.compile(r"^(.+?) on ([A-Z][\w' -]+)$")
 
 
 def normalise_objective(text):
     """'Deliver 0/2637 SCU of X to Y' and 'Deliver 24/2637 SCU of X to Y' are the same objective."""
     return re.sub(r"\d+\s*/\s*(\d+)", r"/\1", text or "").strip().lower()
+
 
 LOG_TAIL = os.path.join("Roberts Space Industries", "StarCitizen", "LIVE", "Game.log")
 
@@ -56,10 +75,16 @@ def find_game_log():
     return None
 
 
-def body_name(internal):
-    """'OOC_Stanton_3_ArcCorp' -> 'ArcCorp', 'OOC_Stanton_2b_Daymar' -> 'Daymar'."""
+def parse_ooc(internal):
+    """'OOC_Stanton_1a_Ariel' -> ('Ariel', 'Stanton', '1a'); other names -> (name, None, None)."""
     parts = internal.split("_")
-    return parts[-1] if len(parts) >= 4 and parts[0] == "OOC" else internal
+    if len(parts) >= 4 and parts[0] == "OOC":
+        return parts[-1], parts[1], parts[2]
+    return internal, None, None
+
+
+def body_name(internal):
+    return parse_ooc(internal)[0]
 
 
 def describe(body, distance_km):
@@ -74,20 +99,61 @@ def describe(body, distance_km):
     return "surface", None, body
 
 
-class GameLogWatcher(threading.Thread):
-    """Follows Game.log and remembers contract titles, bodies and pick-up markers."""
+def split_place(text):
+    """'Covalex Distribution Center SNDCN on Hurston' -> ('Covalex Distribution Center SNDCN', 'Hurston')."""
+    m = RE_ON_BODY.match(text.strip())
+    return (m.group(1).strip(), m.group(2).strip()) if m else (text.strip(), None)
 
-    def __init__(self, path=None):
+
+def line_time(line):
+    m = RE_TIME.match(line)
+    return calendar.timegm(tuple(int(v) for v in m.groups()) + (0, 0, 0)) if m else None
+
+
+def pretty_contract(internal):
+    """'HaulCargo_SingleToMulti2_Gas_Hydrogen_Stanton_BulkGrade' -> 'Hydrogen · SingleToMulti2 · Bulk'."""
+    parts = (internal or "").split("_")
+    if not parts or parts[0] != "HaulCargo":
+        return internal or "Contract"
+    grade = next((p.replace("Grade", "") for p in parts if p.endswith("Grade") or p.startswith(("Small", "Supply"))), "")
+    words = [p for p in parts[2:] if not p.endswith("Grade") and not re.match(r"^(Stanton|Pyro|Nyx)\d*$", p)]
+    return " · ".join(x for x in (" ".join(words[-1:]), parts[1], grade) if x)
+
+
+class LogState:
+    """What one Game.log says about bodies and missions."""
+
+    def __init__(self):
+        self.bodies = {}            # entity id -> body name
+        self.missions = {}          # mission id -> record (see _mission)
+        self.order = 0
+
+    def mission(self, mission_id):
+        if mission_id not in self.missions:
+            self.order += 1
+            self.missions[mission_id] = {
+                "title": None, "ended": False, "order": self.order, "definition": None, "generator": None,
+                "contract": None, "objectives": set(), "markers": {}, "texts": {}, "done": set(), "ts": None}
+        return self.missions[mission_id]
+
+
+class GameLogWatcher(threading.Thread):
+    """Follows Game.log: contract titles, pick-up and drop-off points, and what has been completed."""
+
+    def __init__(self, path=None, knowledge=None):
         super().__init__(daemon=True)
         self.path = path or find_game_log()
+        self.knowledge = knowledge
         self.lock = threading.Lock()
-        self.bodies = {}            # entity id -> body name
-        self.missions = {}          # mission id -> {"title", "ended", "order", "definition", "objectives"}
-        self.pickups = {}           # mission id -> list of (host id, distance km)
-        self.order = 0
+        self.state = LogState()
         self.stop_event = threading.Event()
 
+    # ------------------------------------------------------------------ reading
     def run(self):
+        try:
+            self._backfill()
+        except Exception:   # an odd old log must never stop the live reading
+            pass
         position, size_seen = 0, 0
         while not self.stop_event.is_set():
             if not self.path or not os.path.isfile(self.path):
@@ -99,60 +165,160 @@ class GameLogWatcher(threading.Thread):
                 if size < size_seen:          # the game started again and wrote a new log
                     position = 0
                     with self.lock:
-                        self.bodies.clear()
-                        self.missions.clear()
-                        self.pickups.clear()
+                        self.state = LogState()
                 size_seen = size
                 if size > position:
                     with open(self.path, encoding="utf-8", errors="replace") as f:
                         f.seek(position)
                         for line in f:
-                            self._parse(line)
+                            self._parse(line, self.state, live=True)
                         position = f.tell()
             except OSError:
                 pass
             self.stop_event.wait(2)
 
-    def _mission(self, mission_id):
-        """The record for a mission, created on first sight (markers are logged before the 'accepted' notice)."""
-        if mission_id not in self.missions:
-            self.order += 1
-            self.missions[mission_id] = {"title": None, "ended": False, "order": self.order,
-                                         "definition": None, "objectives": set()}
-        return self.missions[mission_id]
+    def _backfill(self):
+        """Reads each old log in logbackups/ once, to learn places, bodies, titles and commodities."""
+        if not self.knowledge or not self.path:
+            return
+        folder = os.path.join(os.path.dirname(self.path), "logbackups")
+        for path in sorted(glob.glob(os.path.join(folder, "*.log")), key=os.path.getmtime):
+            if self.stop_event.is_set():
+                return
+            name = os.path.basename(path)
+            if self.knowledge.was_scanned(name):
+                continue
+            state = LogState()
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        self._parse(line, state, live=False)
+            except OSError:
+                continue
+            self.knowledge.mark_scanned(name)
 
-    def _parse(self, line):
+    def _parse(self, line, st, live):
+        k = self.knowledge
         if "Planet '" in line:
             m = RE_PLANET.search(line)
             if m:
+                name, system, index = parse_ooc(m.group(1))
                 with self.lock:
-                    self.bodies[m.group(2)] = body_name(m.group(1))
+                    st.bodies[m.group(2)] = name
+                    if index:
+                        st.bodies.setdefault("ooc:" + index, name)
+                if k and system:
+                    planet = st.bodies.get("ooc:" + re.sub(r"[a-z]$", "", index)) if index and index[-1].isalpha() else name
+                    k.learn_body(name, planet if planet else None, system)
         elif "Contract Accepted" in line and "Added notification" in line:
             m = RE_ACCEPTED.search(line)
             if m:
                 with self.lock:
-                    self._mission(m.group(2))["title"] = m.group(1).strip()
+                    mission = st.mission(m.group(2))
+                    mission["title"] = m.group(1).strip()
+                    mission["ts"] = line_time(line)
+                if k:
+                    k.learn_title(mission["title"], mission["generator"])
         elif "New Objective:" in line and "Added notification" in line:
             m = RE_NEW_OBJECTIVE.search(line)
             if m:
+                text, mission_id, objective_id = m.group(1).strip(), m.group(2), m.group(3) or ""
                 with self.lock:
-                    self._mission(m.group(2))["objectives"].add(normalise_objective(m.group(1)))
+                    mission = st.mission(mission_id)
+                    mission["objectives"].add(normalise_objective(text))
+                    mission["texts"][objective_id or text] = text
+                self._learn_from_text(st, mission, objective_id, text)
+        elif "ObjectiveUpserted" in line:
+            m = RE_UPSERT.search(line)
+            if m and m.group(3) == "COMPLETED":
+                with self.lock:
+                    mission = st.mission(m.group(1))
+                    mission["done"].add(m.group(2))
+                    marker = mission["markers"].get(m.group(2))
+                if live and k and marker:
+                    ts = line_time(line)
+                    if ts is None or abs(time.time() - ts) <= LIVE_WINDOW_S:
+                        self._learn_presence(st, marker)
         elif "<MissionEnded>" in line:   # completed, failed or abandoned
             m = RE_ENDED.search(line)
             if m:
                 with self.lock:
-                    self._mission(m.group(1))["ended"] = True
+                    st.mission(m.group(1))["ended"] = True
         elif "CreateMarker>" in line and "objectiveId [" in line:
             m = RE_MARKER.search(line)
             if m:
-                mission, definition, kind, host = m.group(1), m.group(2), m.group(3), m.group(4)
+                pos = tuple(float(v) for v in m.group(8, 9, 10))
                 with self.lock:
-                    self._mission(mission)["definition"] = definition or None
-                    if kind == "pickup":
-                        distance = math.sqrt(sum(float(v) ** 2 for v in m.group(5, 6, 7))) / 1000
-                        places = self.pickups.setdefault(mission, [])
-                        if all(abs(d - distance) > 1 or h != host for h, d in places):
-                            places.append((host, distance))
+                    mission = st.mission(m.group(1))
+                    mission["generator"], mission["contract"] = m.group(2), m.group(3)
+                    mission["definition"] = m.group(4) or None
+                    mission["markers"][m.group(5)] = (m.group(7), pos)
+                    if mission["ts"] is None:
+                        mission["ts"] = line_time(line)
+                    text = mission["texts"].get(m.group(5))
+                if text:   # the notice came first
+                    self._learn_from_text(st, mission, m.group(5), text)
+
+    def _body(self, st, host):
+        with self.lock:
+            name = st.bodies.get(host)
+        return self.knowledge.canonical_body(name) if (name and self.knowledge) else name
+
+    def _learn_from_text(self, st, mission, objective_id, text):
+        """'Deliver 0/974 SCU of Hydrogen to Port Tressler' names the drop-off's position."""
+        k = self.knowledge
+        gen = mission.get("generator") or ""
+        if not k or (gen and "Hauling" not in gen and gen != "FTL_Courier"):
+            return   # only hauling and courier contracts: other missions name wrecks, rooms and event sites
+        place = None
+        d = RE_DELIVER.match(text)
+        if d:
+            k.learn_commodity(d.group(3))
+            place = d.group(4)
+        else:
+            # courier pick-ups name a place ("From Covalex Distribution Center SNDCN on Hurston"); their drop-offs
+            # often name a room inside one ("To Security Compound"), so those are not learned
+            c = RE_COLLECT.match(text)
+            if c:
+                place = c.group(2)
+        if not place or place.strip().lower().endswith(" system") or not place.strip()[:1].isupper():
+            return
+        name, body_in_text = split_place(place)
+        marker = mission["markers"].get(objective_id)
+        if marker:
+            body = self._body(st, marker[0])
+            if body:
+                k.add_spot(name, body, marker[1])
+                return
+        k.learn_place(name, body_in_text)
+
+    def _learn_presence(self, st, marker):
+        """A pick-up or drop-off was completed: the place you are at is that objective's place."""
+        place, place_body = self.knowledge.current_place()
+        body = self._body(st, marker[0])
+        if not place or not body:
+            return
+        k = self.knowledge
+        if place_body and k.canonical_body(place_body) != body and k.planet_of(place_body) != body:
+            return   # you are somewhere else than the objective (e.g. the station above a surface pick-up)
+        if k.name_at(body, marker[1]) is None:
+            k.add_spot(place, body, marker[1])
+
+    # ------------------------------------------------------------------ for the N.I.X. Economy window
+    def _place_of(self, st, marker):
+        """(label, known): 'Port Tressler (microTech)' when learned, else a description of where it is."""
+        host, pos = marker
+        body = self._body(st, host)
+        if not body:
+            return None, False
+        if self.knowledge:
+            name = self.knowledge.name_at(body, pos)
+            if name:
+                return self.knowledge.label(name), True
+        kind, station, body = describe(body, math.dist((0, 0, 0), pos) / 1000)
+        if kind == "station":
+            return f"{station} ({body})", True
+        return (f"{body} (surface)" if kind == "surface" else f"near {body}"), False
 
     def pickups_for(self, title, objective=None, contract_id=None):
         """Pick-up places for the tracked contract: a list of (kind, station, body).
@@ -161,10 +327,11 @@ class GameLogWatcher(threading.Thread):
         the same objective text (ignoring progress) > the same contract definition id > the same title.
         Among equal matches the newest contract wins."""
         wanted = normalise_objective(objective)
+        st = self.state
         with self.lock:
             best = None
-            for mission_id, m in self.missions.items():
-                if m["ended"] or mission_id not in self.pickups:
+            for mission_id, m in st.missions.items():
+                if m["ended"] or not any(o.startswith("pickup") for o in m["markers"]):
                     continue
                 score = 0
                 if wanted and wanted in m["objectives"]:
@@ -177,14 +344,93 @@ class GameLogWatcher(threading.Thread):
                     best = ((score, m["order"]), mission_id)
             if best is None:
                 return []
-            result = []
-            for host, distance in self.pickups[best[1]]:
-                body = self.bodies.get(host)
-                if body:
-                    place = describe(body, distance)
-                    if place not in result:
-                        result.append(place)
-            return result
+            markers = [v for o, v in st.missions[best[1]]["markers"].items() if o.startswith("pickup")]
+        result = []
+        for host, pos in markers:
+            body = self._body(st, host)
+            if not body:
+                continue
+            name = self.knowledge.name_at(body, pos) if self.knowledge else None
+            place = ("station", name, body) if name else describe(body, math.dist((0, 0, 0), pos) / 1000)
+            if place not in result:
+                result.append(place)
+        return result
+
+    def note_tracked(self, contract_id, objective):
+        """Telemetry's top objective of the tracked contract fills in a drop-off the log didn't announce."""
+        if not contract_id or not objective or not RE_DELIVER.match(objective):
+            return
+        st = self.state
+        with self.lock:
+            candidates = [m for m in st.missions.values() if m["definition"] == contract_id and not m["ended"]]
+            if not candidates:
+                return
+            mission = max(candidates, key=lambda m: m["order"])
+            norm = normalise_objective(objective)
+            if norm in mission["objectives"]:
+                return
+            mission["objectives"].add(norm)
+            mission["texts"]["telemetry:" + norm] = objective
+
+    # ------------------------------------------------------------------ for N.I.X. Logistics
+    def contracts(self):
+        """Open contracts with their pick-ups and drop-offs, newest first, for the planner."""
+        st = self.state
+        out = []
+        with self.lock:
+            missions = [(mid, dict(m, markers=dict(m["markers"]), texts=dict(m["texts"]), done=set(m["done"])))
+                        for mid, m in st.missions.items() if not m["ended"] and (m["markers"] or m["texts"])]
+        for mission_id, m in sorted(missions, key=lambda kv: -kv[1]["order"]):
+            pickups, drops = [], []
+
+            def source_of(objective_id):
+                """The pick-up for drop-off number i is pick-up number i (the game numbers them in pairs);
+                pick-ups without a marker of their own share the first one's place."""
+                index = objective_id.rsplit("_", 1)[-1] if objective_id.startswith("dropoff_") else None
+                twin = "pickup_" + objective_id[len("dropoff_"):] if index is not None else None
+                marker = m["markers"].get(twin) or next((v for o, v in sorted(m["markers"].items())
+                                                          if o.startswith("pickup")), None)
+                return self._place_of(st, marker)[0] if marker else None
+
+            for objective_id, marker in sorted(m["markers"].items()):
+                if objective_id.startswith("pickup"):
+                    label, known = self._place_of(st, marker)
+                    if label and all(p["place"] != label for p in pickups):
+                        pickups.append({"place": label, "known": known, "done": objective_id in m["done"]})
+            seen_texts = set()
+            for key, text in sorted(m["texts"].items()):
+                norm = normalise_objective(text)
+                if norm in seen_texts:
+                    continue
+                seen_texts.add(norm)
+                d = RE_DELIVER.match(text)
+                c = RE_DELIVER_ITEM.match(text) if not d else None
+                if not d and not c:
+                    continue
+                place = (d or c).group(4 if d else 2).strip()
+                known = True
+                if place.lower().endswith(" system") and key in m["markers"]:
+                    label, known = self._place_of(st, m["markers"][key])
+                    place = label or place
+                elif self.knowledge:
+                    name, _ = split_place(place)
+                    found = self.knowledge._find_place(name)
+                    place = self.knowledge.label(found) if found else name
+                drops.append({"place": place, "known": known, "commodity": d.group(3) if d else c.group(1),
+                              "scu": int(d.group(2)) if d else None, "delivered": int(d.group(1)) if d else None,
+                              "done": key in m["done"], "from": source_of(key)})
+            if not drops:   # no notices: name the drop-off points from their markers
+                for objective_id, marker in sorted(m["markers"].items()):
+                    if objective_id.startswith("dropoff"):
+                        label, known = self._place_of(st, marker)
+                        if label:
+                            drops.append({"place": label, "known": known, "commodity": None, "scu": None,
+                                          "delivered": None, "done": objective_id in m["done"],
+                                          "from": source_of(objective_id)})
+            out.append({"id": mission_id, "title": m["title"] or pretty_contract(m["contract"]),
+                        "company": company_name(m["generator"]), "kind": m["contract"], "accepted": m["ts"],
+                        "pickups": pickups, "drops": drops})
+        return out
 
     def stop(self):
         self.stop_event.set()

@@ -28,6 +28,7 @@ Made by and for members of the N.I.X. org, and free for anyone to use.
 | **Live balance** | Your aUEC balance, with income, expenses, net and net per hour for the current session |
 | **Transaction log** | Every balance change is logged and labelled *Contract*, *Income*, *Expense* or *Fine* |
 | **Tracked contract** | Title, contract giver and current objective |
+| **N.I.X. Logistics** | A route, cargo and fuel planner in its own window: contracts, best stop order, quantum fuel, earnings per hour. It follows your ship and location, and can fill in the contracts you accept |
 | **Pick-up point** *(optional)* | Where to collect the cargo, read from the game's own Game.log, for example *Baijini Point (ArcCorp)* |
 | **Session summary** | Shown when a session ends: income, expenses, net, per hour, by category, largest income |
 | **History page** | Opens in your browser: balance over time, per day, per category, per location, best-paying contracts |
@@ -90,6 +91,7 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 | **History** | Opens the history page in your browser, with one view per character |
 | **End session** | Ends the session now and shows its summary |
 | **Passphrase** | Enter a new telemetry passphrase |
+| **Logistics** | Opens N.I.X. Logistics, the route, cargo and fuel planner (see below) |
 | **Always on top** | Keeps the window above the game (use windowed or borderless mode) |
 | **Pick-up points from Game.log** | Optional, off by default. Shows where to collect a contract's cargo. See below. |
 | **Hide title bar** | Removes the Windows title bar for a cleaner overlay. Move the window by dragging the top row, close it with **✕**, and resize it with the grip in the bottom-right corner. Right-click the top row to bring the title bar back. |
@@ -106,19 +108,42 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 
 **Sessions** end when you click *End session*, close the app, switch character, or have been away from the game for 10 minutes. The next balance from the game starts a new session.
 
+## N.I.X. Logistics
+
+Click **Logistics** to open a route, cargo and fuel planner in its own window. Enter your contracts with their pick-ups and drop-offs, and it orders the stops, tracks cargo load and quantum fuel, and shows earned and potential aUEC per hour.
+
+**It follows the game.** While N.I.X. Economy is connected, the planner picks the ship you sit in and the place you are at. You can still choose something else; it follows again the next time you move or change ship. If a ship's cargo size isn't known, type it once and it is remembered.
+
+**It learns as you play.** Places you visit, ships you fly, contract titles and commodities are added to the lists by themselves. With **Pick-up points from Game.log** on, it also learns the named destinations in your contracts and, the first time you complete a pick-up or drop-off, the name of that place. Old logs in the game's `logbackups` folder are read once, so you start with what you have done before.
+
+**From the Game.** With **Pick-up points from Game.log** on, the contracts you accept appear in the *From the Game* panel with their cargo, pick-ups and drop-offs. Click **FILL FORM**, type the reward (the log doesn't say it) and click **ADD TO MANIFEST**. A pick-up or drop-off the app can't name yet is shown in yellow, for example *near Daymar*; you can type the right name in the form.
+
+- It opens in **Microsoft Edge** (or Chrome) as an app window, without tabs or an address bar. Edge comes with Windows 10 and 11.
+- The page is served by N.I.X. Economy itself, only on your own PC (`http://127.0.0.1:47290`). Keep N.I.X. Economy open while you use it.
+- Its data is kept by the browser for that address. Use **BACKUP** now and then to save everything to a file, and **RESTORE** to load a backup again. **EXPORT** writes a shorter report and can't be restored.
+
+**Moving data from the web version (Covalex Logistics Companion V54).** Open the old page in Edge, press **F12**, open **Console**, paste this line and press Enter (Edge may first ask you to type *allow pasting*):
+
+```
+(() => { const d = localStorage.getItem('covalex_v54_state'); if (!d) { alert('No saved data found'); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([d], {type: 'application/json'})); a.download = 'logistics_backup.json'; a.click(); })()
+```
+
+Then click **RESTORE** in N.I.X. Logistics and choose the downloaded `logistics_backup.json`.
+
 ## Optional: pick-up points from Game.log
 
 The game's telemetry only gives a contract's main objective, usually the drop-off. Star Citizen also writes a log file, `Game.log`, in its `LIVE` folder. When you accept a contract, the log records where its objectives are: the planet or moon, and the position relative to it. With **Pick-up points from Game.log** ticked, the app reads that file and shows the pick-up point in the Contract section:
 
 | Where the pick-up is | Shown as |
 |---|---|
+| A place the app has learned | Its name, for example **Shubin Mining Facility SCD-1** |
 | In orbit around Hurston, Crusader, ArcCorp or microTech | The planet's station, for example **Baijini Point (ArcCorp)** |
 | On or near the surface of those planets | **ArcCorp (surface)** |
 | Anywhere else (moons, other systems) | **near Daymar** |
 
 **Good to know**
 
-- It **only reads** `Game.log`, and keeps what it finds in memory while the app runs. Nothing from the log is saved or sent anywhere.
+- It **only reads** `Game.log` (and the old logs in `logbackups`, once). Place names and positions, contract titles and commodities are saved in `knowledge.json` on your PC. Nothing is sent anywhere.
 - It works for contracts accepted during the current game session. The game starts a new log each time you start it.
 - If several open contracts have the same title, the app picks the one whose objective matches your tracked contract.
 - The app looks for `Game.log` in the usual install folders. If it can't find it, it asks you to choose the file.
@@ -152,7 +177,9 @@ Everything stays **on your own PC**. Nothing is shared with N.I.X., the author o
 | `economy.db` | Your balance changes (time, amount, label, location, ship, seat, movement, CrimeStat, tracked contract), sessions with character name, contracts and objectives, deaths and respawns |
 | `config.json` | Your settings and your **telemetry passphrase**. Don't share this file. |
 | `history.html`, `history_<character>.html` | The history pages, made when you click *History* |
-| `Game.log` (the game's own file, only if you turn on pick-up points) | Read only. Nothing from it is stored. |
+| `knowledge.json` | What the app has learned: place names with their positions relative to a planet or moon, ships you have flown and the cargo sizes, contract titles, commodities, and which old logs it has read |
+| `Game.log` and old logs in `logbackups` (only if you turn on pick-up points) | Read only. Only what is listed under `knowledge.json` is kept. |
+| N.I.X. Logistics data | Kept by Edge (or Chrome) for `http://127.0.0.1:47290` on your PC. Save a copy with **BACKUP**. |
 
 - **Network:** the app only talks to the game's telemetry service on your own computer (`127.0.0.1:2942`). The history page loads nothing from the internet. Option B downloads Python packages from PyPI once, during setup.
 - **Keeping and deleting:** data is kept until you delete it. To delete everything, close the app and delete the files above, or the whole folder.

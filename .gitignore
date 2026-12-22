@@ -22,3 +22,5 @@ dist/
 # Made by tools/readme_html.py for the app package
 README.html
 build_log.txt
+knowledge.json
+knowledge.json.tmp
