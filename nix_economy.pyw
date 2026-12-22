@@ -48,11 +48,14 @@ class App:
         root.configure(bg=BG)
         root.geometry(self._saved_geometry())
         root.attributes("-topmost", bool(self.cfg.get("always_on_top", False)))
+        self.hide_titlebar = bool(self.cfg.get("hide_titlebar", False))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._style()
         self._build()
         self._on_contract(None)          # "No tracked contract" until the game says otherwise
         self._bind_zoom_keys()
+        if self.hide_titlebar:
+            self.root.after(50, self._apply_titlebar)
         self.root.after(150, self._fit_height)
 
         self.tracker = Tracker(self.db, notify=lambda kind, data: self.messages.put((kind, data)))
@@ -93,6 +96,7 @@ class App:
         s.configure("TButton", background=PANEL, foreground=GOLD, bordercolor=BORDER, font=("Segoe UI", self.fs(9), "bold"))
         s.map("TButton", background=[("active", BORDER)])
         s.configure("TCheckbutton", background=BG, foreground=MUTED, font=("Segoe UI", self.fs(8)))
+        s.configure("TSizegrip", background=BG)
         s.configure("TCombobox", fieldbackground=PANEL, background=PANEL, foreground=TEXT, arrowcolor=MUTED,
                     bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
         s.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", TEXT)])
@@ -108,7 +112,17 @@ class App:
         self.root.title(t("app_name"))
         top = tk.Frame(self.root, bg=BG)
         top.pack(fill="x", padx=self.px(14), pady=(self.px(12), self.px(0)))
-        self._label(top, t("app_title"), fg=GOLD, font=("Segoe UI", self.fs(11), "bold")).pack(side="left")
+        title = self._label(top, t("app_title"), fg=GOLD, font=("Segoe UI", self.fs(11), "bold"))
+        title.pack(side="left")
+        if self.hide_titlebar:   # without the Windows title bar: our own close button
+            close = self._label(top, "✕", fg=MUTED, font=("Segoe UI", self.fs(11)), cursor="hand2")
+            close.pack(side="right", padx=(self.px(8), 0))
+            close.bind("<Button-1>", lambda _e: self.close())
+        # drag the top row to move the window; right-click it for the title bar option
+        for widget in (top, title):
+            widget.bind("<ButtonPress-1>", self._drag_start)
+            widget.bind("<B1-Motion>", self._drag_move)
+            widget.bind("<Button-3>", self._header_menu)
 
         # language menu: one entry per file in lang/
         self.languages = i18n.available()
@@ -160,12 +174,17 @@ class App:
         # the buttons are packed before the list so they always stay at the bottom
         body = self._section("controls", "sec_controls", bottom=True)
         buttons = tk.Frame(body, bg=BG)
-        buttons.pack(fill="x", padx=self.px(14), pady=(self.px(4), self.px(12)))
+        buttons.pack(fill="x", padx=self.px(14), pady=(self.px(4), self.px(6)))
         ttk.Button(buttons, text=t("btn_history"), command=self.show_history).pack(side="left")
         ttk.Button(buttons, text=t("btn_end_session"), command=self.end_session).pack(side="left", padx=self.px(6))
         ttk.Button(buttons, text=t("btn_passphrase"), command=self.ask_passphrase).pack(side="left")
         self.on_top = tk.BooleanVar(value=bool(self.cfg.get("always_on_top", False)))
-        ttk.Checkbutton(buttons, text=t("chk_on_top"), variable=self.on_top, command=self._set_on_top).pack(side="right")
+        options = tk.Frame(body, bg=BG)
+        options.pack(fill="x", padx=self.px(14), pady=(0, self.px(10)))
+        ttk.Checkbutton(options, text=t("chk_on_top"), variable=self.on_top, command=self._set_on_top).pack(side="left")
+        self.titlebar_var = tk.BooleanVar(value=self.hide_titlebar)
+        ttk.Checkbutton(options, text=t("chk_hide_titlebar"), variable=self.titlebar_var,
+                        command=lambda: self._set_titlebar(self.titlebar_var.get())).pack(side="left", padx=(self.px(12), 0))
 
         body = self._section("transactions", "sec_transactions", expand=True)
         self.table = ttk.Treeview(body, columns=("time", "amount", "category", "where"), show="headings", height=6)
@@ -176,6 +195,9 @@ class App:
         self.table.tag_configure("pos", foreground=GREEN)
         self.table.tag_configure("neg", foreground=RED)
         self.table.pack(fill="both", expand=True, padx=self.px(14), pady=(self.px(2), 0))
+
+        if self.hide_titlebar:   # without the Windows frame: a grip in the corner to resize the window
+            ttk.Sizegrip(self.root).place(relx=1.0, rely=1.0, anchor="se")
 
     # ---------------------------------------------------------------- collapsible sections
     def _section(self, key, title_key, expand=False, bottom=False):
@@ -480,6 +502,48 @@ class App:
             lines += ["", t("summary_contracts", count=len(s["contracts"]), done=len(done))]
         title = t("summary_title") + (f" – {session['player']}" if session.get("player") else "")
         messagebox.showinfo(title, "\n".join(lines), parent=self.root)
+
+    # ---------------------------------------------------------------- title bar and moving the window
+    def _drag_start(self, event):
+        self._drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+
+    def _drag_move(self, event):
+        dx, dy = getattr(self, "_drag_offset", (0, 0))
+        self.root.geometry(f"+{event.x_root - dx}+{event.y_root - dy}")
+
+    def _header_menu(self, event):
+        menu = tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT, activebackground=BORDER, activeforeground=GOLD)
+        hidden = tk.BooleanVar(value=self.hide_titlebar)
+        menu.add_checkbutton(label=t("chk_hide_titlebar"), variable=hidden,
+                             command=lambda: self._set_titlebar(hidden.get()))
+        menu.add_separator()
+        menu.add_command(label=t("menu_close"), command=self.close)
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _set_titlebar(self, hide):
+        self.hide_titlebar = bool(hide)
+        self.cfg["hide_titlebar"] = self.hide_titlebar
+        save_config(self.cfg)
+        self._apply_titlebar()
+        self._rebuild()   # adds or removes the ✕ and the resize grip
+
+    def _apply_titlebar(self):
+        """Hide or show the Windows title bar, keeping the window in the taskbar either way."""
+        self.root.update_idletasks()
+        x, y = self.root.winfo_x(), self.root.winfo_y()
+        self.root.withdraw()
+        self.root.overrideredirect(self.hide_titlebar)
+        if self.hide_titlebar and sys.platform == "win32":
+            try:   # a window without a frame normally drops out of the taskbar: put it back
+                GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW = -20, 0x00040000, 0x00000080
+                hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+                style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW)
+            except Exception:  # noqa: BLE001
+                pass
+        self.root.deiconify()
+        self.root.geometry(f"+{x}+{y}")
+        self.root.attributes("-topmost", bool(self.cfg.get("always_on_top", False)))
 
     def _set_on_top(self):
         self.root.attributes("-topmost", self.on_top.get())

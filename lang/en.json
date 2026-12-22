@@ -109,5 +109,7 @@
   "sec_session": "Session",
   "sec_contract": "Contract",
   "sec_transactions": "Transactions",
-  "sec_controls": "Controls"
+  "sec_controls": "Controls",
+  "chk_hide_titlebar": "Hide title bar",
+  "menu_close": "Close"
 }

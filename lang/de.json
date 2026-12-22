@@ -109,5 +109,7 @@
   "sec_session": "Sitzung",
   "sec_contract": "Auftrag",
   "sec_transactions": "Transaktionen",
-  "sec_controls": "Steuerung"
+  "sec_controls": "Steuerung",
+  "chk_hide_titlebar": "Titelleiste ausblenden",
+  "menu_close": "Schließen"
 }

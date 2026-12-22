@@ -88,6 +88,7 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 | **End session** | Ends the session now and shows its summary |
 | **Passphrase** | Enter a new telemetry passphrase |
 | **Always on top** | Keeps the window above the game (use windowed or borderless mode) |
+| **Hide title bar** | Removes the Windows title bar for a cleaner overlay. Move the window by dragging the top row, close it with **✕**, and resize it with the grip in the bottom-right corner. Right-click the top row to bring the title bar back. |
 
 **Keyboard and mouse**
 
@@ -97,7 +98,7 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 | **Ctrl + Plus** / **Ctrl + Minus** | Larger or smaller, in 5 % steps |
 | **Ctrl + 0** | Back to 100 % |
 
-**Overlay tip:** for the smallest overlay, set the size to 75–80 % and fold away everything except **Contract**. The window shrinks to show just your balance and your tracked contract. The app remembers your choices.
+**Overlay tip:** for the smallest overlay, set the size to 60–80 %, tick **Hide title bar** and fold away everything except **Contract**. The window shrinks to show just your balance and your tracked contract. The app remembers your choices.
 
 **Sessions** end when you click *End session*, close the app, switch character, or have been away from the game for 10 minutes. The next balance from the game starts a new session.
 
