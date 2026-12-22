@@ -105,5 +105,9 @@
   "status_expired": "expiré",
   "status_completed": "terminé",
   "status_ended": "arrêté",
-  "h_all_characters": "Tous les personnages"
+  "h_all_characters": "Tous les personnages",
+  "sec_session": "Session",
+  "sec_contract": "Contrat",
+  "sec_transactions": "Transactions",
+  "sec_controls": "Commandes"
 }

@@ -105,5 +105,9 @@
   "status_expired": "utløpt",
   "status_completed": "fullført",
   "status_ended": "avsluttet",
-  "h_all_characters": "Alle karakterer"
+  "h_all_characters": "Alle karakterer",
+  "sec_session": "Økt",
+  "sec_contract": "Kontrakt",
+  "sec_transactions": "Transaksjoner",
+  "sec_controls": "Kontroller"
 }

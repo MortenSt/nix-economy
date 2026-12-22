@@ -105,5 +105,9 @@
   "status_expired": "expired",
   "status_completed": "completed",
   "status_ended": "ended",
-  "h_all_characters": "All characters"
+  "h_all_characters": "All characters",
+  "sec_session": "Session",
+  "sec_contract": "Contract",
+  "sec_transactions": "Transactions",
+  "sec_controls": "Controls"
 }

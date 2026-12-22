@@ -16,7 +16,7 @@ Made by and for members of the N.I.X. org, and free for anyone to use.
 - Gives a summary when a session ends, and a history page in your browser (balance over time, per day, per category, per location, best-paying contracts).
 - Keeps characters apart: switching character starts a new session, and the history page has one view per character.
 - Languages: English, Norsk, Deutsch, Français (switch at the top right of the window).
-- Adjustable UI size (75–200 %), so it can sit as a small overlay on the game screen or be read from a distance.
+- Adjustable UI size (75–200 %) and collapsible sections, so it can sit as a small overlay on the game screen or be read from a distance.
 
 **What it can't do (limitations of the game's telemetry)**
 
@@ -63,6 +63,7 @@ If you make a new passphrase in the game later, the app asks for the new one.
 - **Passphrase** lets you enter a new passphrase.
 - **Always on top** keeps the window above the game (use windowed or borderless mode).
 - **Size** (the % menu at the top right) scales the whole window. Pick 75 % or 90 % for a compact overlay; the window keeps its position and remembers the size.
+- **Collapsible sections:** click the **Session**, **Contract**, **Transactions** or **Controls** heading to fold it away or open it again. With the transaction list folded away, the window shrinks to fit. For example, fold away everything except **Contract** for a minimal overlay with just your balance and tracked contract. The app remembers your choice.
 
 ## Data and privacy
 

@@ -105,5 +105,9 @@
   "status_expired": "abgelaufen",
   "status_completed": "abgeschlossen",
   "status_ended": "beendet",
-  "h_all_characters": "Alle Charaktere"
+  "h_all_characters": "Alle Charaktere",
+  "sec_session": "Sitzung",
+  "sec_contract": "Auftrag",
+  "sec_transactions": "Transaktionen",
+  "sec_controls": "Steuerung"
 }

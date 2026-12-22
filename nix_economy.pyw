@@ -29,6 +29,7 @@ class App:
         save_config(self.cfg)                      # rewrites settings from the old version with the new key names
         i18n.set_language(self.cfg.get("language", "en"))
         self.scale = float(self.cfg.get("ui_scale", 1.0))   # UI size, e.g. 0.75 for a small overlay
+        self.collapsed = set(self.cfg.get("collapsed", []))   # folded away: session, contract, transactions, controls
         self.messages = queue.Queue()
         self.needs_passphrase = not self.cfg.get("passphrase")
         self.session_id = None
@@ -43,6 +44,8 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._style()
         self._build()
+        self._on_contract(None)          # "No tracked contract" until the game says otherwise
+        self.root.after(150, self._fit_height)
 
         self.tracker = Tracker(self.db, notify=lambda kind, data: self.messages.put((kind, data)))
         self.reader = Reader(self.tracker, self._get_passphrase, notify=lambda kind, data: self.messages.put((kind, data)))
@@ -109,43 +112,91 @@ class App:
         self.where = self._label(self.root, "", bg=BG, fg=MUTED, font=("Segoe UI", self.fs(9)), wraplength=self.px(430), justify="left")
         self.where.pack(anchor="w", padx=self.px(14))
 
-        cards = tk.Frame(self.root, bg=BG)
-        cards.pack(fill="x", padx=self.px(10), pady=self.px(10))
+        # --- collapsible sections: the widgets always exist, a collapsed section is just not shown
+        body = self._section("session", "sec_session")
+        cards = tk.Frame(body, bg=BG)
+        cards.pack(fill="x", padx=self.px(10), pady=(self.px(2), self.px(4)))
         self.values = {}
         for i, (key, name) in enumerate([("card_session_net", "net"), ("card_per_hour", "per_hour"),
                                          ("card_income", "income"), ("card_expenses", "expenses")]):
             card = tk.Frame(cards, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
             card.grid(row=i // 2, column=i % 2, sticky="nsew", padx=self.px(4), pady=self.px(4))
             cards.columnconfigure(i % 2, weight=1)
-            self._label(card, t(key).upper(), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(anchor="w", padx=self.px(10), pady=(self.px(6), self.px(0)))
+            self._label(card, t(key).upper(), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(
+                anchor="w", padx=self.px(10), pady=(self.px(6), 0))
             value = self._label(card, "0", font=("Segoe UI", self.fs(15), "bold"))
-            value.pack(anchor="w", padx=self.px(10), pady=(self.px(0), self.px(6)))
+            value.pack(anchor="w", padx=self.px(10), pady=(0, self.px(6)))
             self.values[name] = value
-        self.session_info = self._label(self.root, "", bg=BG, fg=MUTED, font=("Segoe UI", self.fs(8)))
+        self.session_info = self._label(body, "", fg=MUTED, font=("Segoe UI", self.fs(8)))
         self.session_info.pack(anchor="w", padx=self.px(14))
 
-        self.contract = self._label(self.root, "", bg=PANEL, fg=TEXT, font=("Segoe UI", self.fs(9)), wraplength=self.px(420),
+        body = self._section("contract", "sec_contract")
+        self.contract = self._label(body, "", bg=PANEL, fg=TEXT, font=("Segoe UI", self.fs(9)), wraplength=self.px(420),
                                     justify="left", anchor="w", padx=self.px(10), pady=self.px(6))
-        self.contract.pack(fill="x", padx=self.px(14), pady=(self.px(8), self.px(0)))
+        self.contract.pack(fill="x", padx=self.px(14), pady=(self.px(2), self.px(4)))
 
-        buttons = tk.Frame(self.root, bg=BG)
-        buttons.pack(side="bottom", fill="x", padx=self.px(14), pady=(self.px(0), self.px(12)))
+        # the buttons are packed before the list so they always stay at the bottom
+        body = self._section("controls", "sec_controls", bottom=True)
+        buttons = tk.Frame(body, bg=BG)
+        buttons.pack(fill="x", padx=self.px(14), pady=(self.px(4), self.px(12)))
         ttk.Button(buttons, text=t("btn_history"), command=self.show_history).pack(side="left")
         ttk.Button(buttons, text=t("btn_end_session"), command=self.end_session).pack(side="left", padx=self.px(6))
         ttk.Button(buttons, text=t("btn_passphrase"), command=self.ask_passphrase).pack(side="left")
         self.on_top = tk.BooleanVar(value=bool(self.cfg.get("always_on_top", False)))
         ttk.Checkbutton(buttons, text=t("chk_on_top"), variable=self.on_top, command=self._set_on_top).pack(side="right")
 
-        frame = tk.Frame(self.root, bg=BG)
-        frame.pack(fill="both", expand=True, padx=self.px(14), pady=self.px(10))
-        self.table = ttk.Treeview(frame, columns=("time", "amount", "category", "where"), show="headings", height=6)
+        body = self._section("transactions", "sec_transactions", expand=True)
+        self.table = ttk.Treeview(body, columns=("time", "amount", "category", "where"), show="headings", height=6)
         for col, key, width, anchor in [("time", "col_time", 52, "w"), ("amount", "col_amount", 95, "e"),
                                         ("category", "col_category", 90, "w"), ("where", "col_where", 200, "w")]:
             self.table.heading(col, text=t(key), anchor=anchor)
             self.table.column(col, width=self.px(width), anchor=anchor, stretch=(col == "where"))
         self.table.tag_configure("pos", foreground=GREEN)
         self.table.tag_configure("neg", foreground=RED)
-        self.table.pack(fill="both", expand=True)
+        self.table.pack(fill="both", expand=True, padx=self.px(14), pady=(self.px(2), 0))
+
+    # ---------------------------------------------------------------- collapsible sections
+    def _section(self, key, title_key, expand=False, bottom=False):
+        """A clickable header (▾ open / ▸ closed) and a body frame. The body is only shown while the section is open.
+        bottom=True stacks the section from the bottom of the window (used for the button bar)."""
+        is_open = key not in self.collapsed
+        header = self._label(self.root, f"{'▾' if is_open else '▸'}  {t(title_key).upper()}",
+                             bg=BG, fg=GOLD if is_open else MUTED, font=("Segoe UI", self.fs(8), "bold"), cursor="hand2")
+        header.bind("<Button-1>", lambda _e: self._toggle_section(key))
+        body = tk.Frame(self.root, bg=BG)
+        if bottom:   # widgets packed at the bottom stack upwards: body first, then its header above it
+            if is_open:
+                body.pack(side="bottom", fill="x")
+            header.pack(side="bottom", anchor="w", padx=self.px(14), pady=(self.px(8), 0 if is_open else self.px(8)))
+        else:
+            header.pack(anchor="w", padx=self.px(14), pady=(self.px(8), 0))
+            if is_open:
+                body.pack(fill="both" if expand else "x", expand=expand)
+        return body
+
+    def _toggle_section(self, key):
+        self.root.update_idletasks()
+        if key in self.collapsed:
+            self.collapsed.discard(key)
+            if key == "transactions":   # the list comes back: return to the height the window had before
+                w, x, y = self.root.winfo_width(), self.root.winfo_x(), self.root.winfo_y()
+                h = int(self.cfg.get("expanded_height", self.px(BASE_HEIGHT)))
+                self.root.geometry(f"{w}x{h}+{x}+{y}")
+        else:
+            if key == "transactions":
+                self.cfg["expanded_height"] = self.root.winfo_height()
+            self.collapsed.add(key)
+        self.cfg["collapsed"] = sorted(self.collapsed)
+        save_config(self.cfg)
+        self._rebuild()
+
+    def _fit_height(self):
+        """Without the list nothing fills the window, so shrink it to fit what is shown."""
+        if "transactions" not in self.collapsed:
+            return
+        self.root.update_idletasks()
+        w, x, y = self.root.winfo_width(), self.root.winfo_x(), self.root.winfo_y()
+        self.root.geometry(f"{w}x{self.root.winfo_reqheight()}+{x}+{y}")
 
     def _change_language(self, _=None):
         name = self.language_choice.get()
@@ -191,6 +242,7 @@ class App:
         self._on_refresh(None)
         self._update_totals()
         self._show_session_info()
+        self._fit_height()
 
     # ---------------------------------------------------------------- passphrase
     def _get_passphrase(self):
