@@ -16,7 +16,7 @@ Made by and for members of the N.I.X. org, and free for anyone to use.
 - Gives a summary when a session ends, and a history page in your browser (balance over time, per day, per category, per location, best-paying contracts).
 - Keeps characters apart: switching character starts a new session, and the history page has one view per character.
 - Languages: English, Norsk, Deutsch, Français (switch at the top right of the window).
-- Adjustable UI size (75–200 %) and collapsible sections, so it can sit as a small overlay on the game screen or be read from a distance.
+- Adjustable UI size (any size from 50 to 300 %, also with Ctrl + mouse wheel), sharp on high-resolution screens, and collapsible sections, so it can sit as a small overlay on the game screen or be read from a distance.
 
 **What it can't do (limitations of the game's telemetry)**
 
@@ -62,7 +62,8 @@ If you make a new passphrase in the game later, the app asks for the new one.
 - **End session** closes the current session and shows its summary. A new session starts with the next balance from the game. Sessions also end when you close the app, switch character, or have been away from the game for 10 minutes.
 - **Passphrase** lets you enter a new passphrase.
 - **Always on top** keeps the window above the game (use windowed or borderless mode).
-- **Size** (the % menu at the top right) scales the whole window. Pick 75 % or 90 % for a compact overlay; the window keeps its position and remembers the size.
+- **Size** (the % box at the top right) scales the whole window. Pick a size from the list, or type your own (50–300 %) and press Enter. You can also hold **Ctrl** and turn the **mouse wheel** over the window, or press **Ctrl +** / **Ctrl −**, to change it in 5 % steps; **Ctrl 0** goes back to 100 %. The window keeps its position and remembers the size.
+- **High-resolution screens:** the app follows Windows display scaling (for example 150 % on a 4K screen), so it stays sharp and 100 % looks about the same size on every screen.
 - **Collapsible sections:** click the **Session**, **Contract**, **Transactions** or **Controls** heading to fold it away or open it again. With the transaction list folded away, the window shrinks to fit. For example, fold away everything except **Contract** for a minimal overlay with just your balance and tracked contract. The app remembers your choice.
 
 ## Data and privacy

@@ -3,8 +3,11 @@
 Unofficial and independent: neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 All visible text comes from lang/<code>.json (see i18n.py). Switch language with the menu at the top right.
 """
+import ctypes
 import datetime as dt
 import queue
+import re
+import sys
 import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -14,7 +17,8 @@ import i18n
 from economy_core import Database, Reader, Tracker, load_config, save_config
 from i18n import fmt_number, t
 
-UI_SCALES = [0.75, 0.8, 0.9, 1.0, 1.25, 1.5, 2.0]
+UI_SCALES = [0.75, 0.8, 0.9, 1.0, 1.25, 1.5, 2.0]   # quick choices in the size menu
+SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.5, 3.0, 0.05      # any custom size in between; Ctrl+wheel moves in steps
 BASE_WIDTH, BASE_HEIGHT = 460, 700
 
 BG, PANEL, BORDER, TEXT, MUTED, GOLD, GREEN, RED = (
@@ -28,7 +32,10 @@ class App:
         self.cfg = load_config()
         save_config(self.cfg)                      # rewrites settings from the old version with the new key names
         i18n.set_language(self.cfg.get("language", "en"))
-        self.scale = float(self.cfg.get("ui_scale", 1.0))   # UI size, e.g. 0.75 for a small overlay
+        self.scale = float(self.cfg.get("ui_scale", 1.0))   # UI size chosen by the player, e.g. 0.75 for an overlay
+        # Windows display scaling: 1.0 at 100 %, 1.5 at 150 % ... (1.0 when the process isn't DPI-aware)
+        self.dpi = max(1.0, root.winfo_fpixels("1i") / 96.0)
+        self._pending_scale = None
         self.collapsed = set(self.cfg.get("collapsed", []))   # folded away: session, contract, transactions, controls
         self.messages = queue.Queue()
         self.needs_passphrase = not self.cfg.get("passphrase")
@@ -39,12 +46,13 @@ class App:
         self.last = {"connection": None, "status": None, "contract": "none"}
 
         root.configure(bg=BG)
-        root.geometry(self.cfg.get("geometry", f"{self.px(BASE_WIDTH)}x{self.px(BASE_HEIGHT)}"))
+        root.geometry(self._saved_geometry())
         root.attributes("-topmost", bool(self.cfg.get("always_on_top", False)))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._style()
         self._build()
         self._on_contract(None)          # "No tracked contract" until the game says otherwise
+        self._bind_zoom_keys()
         self.root.after(150, self._fit_height)
 
         self.tracker = Tracker(self.db, notify=lambda kind, data: self.messages.put((kind, data)))
@@ -55,12 +63,24 @@ class App:
 
     # ---------------------------------------------------------------- look
     def fs(self, size):
-        """Font size scaled to the chosen UI size."""
+        """Font size (points) scaled to the chosen UI size. Tk already converts points for the screen's DPI."""
         return max(6, round(size * self.scale))
 
     def px(self, n):
-        """Distance in pixels scaled to the chosen UI size."""
-        return round(n * self.scale)
+        """Distance in pixels scaled to the chosen UI size and to Windows display scaling."""
+        return round(n * self.scale * self.dpi)
+
+    def _saved_geometry(self):
+        """The saved window size, converted if Windows display scaling changed since it was saved."""
+        geometry = self.cfg.get("geometry")
+        if not geometry:
+            return f"{self.px(BASE_WIDTH)}x{self.px(BASE_HEIGHT)}"
+        m = re.match(r"(\d+)x(\d+)(.*)", geometry)
+        saved_dpi = float(self.cfg.get("dpi", 1.0))   # older versions were not DPI-aware: 1.0
+        if not m or abs(saved_dpi - self.dpi) < 0.01:
+            return geometry
+        f = self.dpi / saved_dpi
+        return f"{round(int(m.group(1)) * f)}x{round(int(m.group(2)) * f)}{m.group(3)}"
 
     def _style(self):
         s = ttk.Style()
@@ -101,9 +121,11 @@ class App:
         # UI size menu: makes the window smaller or larger, e.g. for use as an overlay on the game
         self.scale_choice = tk.StringVar(value=f"{round(self.scale * 100)} %")
         sizes = ttk.Combobox(top, textvariable=self.scale_choice, values=[f"{round(v * 100)} %" for v in UI_SCALES],
-                             state="readonly", width=6, font=("Segoe UI", self.fs(8)))
+                             width=6, font=("Segoe UI", self.fs(8)))   # editable: type any size, e.g. 85
         sizes.pack(side="right", padx=(self.px(8), 0))
         sizes.bind("<<ComboboxSelected>>", self._change_scale)
+        sizes.bind("<Return>", self._change_scale)
+        sizes.bind("<FocusOut>", self._change_scale)
         self.status = self._label(top, t("starting"), fg=MUTED, font=("Segoe UI", self.fs(9)))
         self.status.pack(side="right")
 
@@ -209,11 +231,41 @@ class App:
         self._rebuild()
 
     def _change_scale(self, _=None):
-        try:
-            new = int(self.scale_choice.get().split()[0]) / 100
-        except ValueError:
+        """A size picked from the list or typed in the box ("85", "85 %" or "85%")."""
+        m = re.search(r"\d+(?:[.,]\d+)?", self.scale_choice.get())
+        if not m:
+            self.scale_choice.set(f"{round(self.scale * 100)} %")
             return
+        self._apply_scale(float(m.group().replace(",", ".")) / 100)
+
+    def _zoom(self, steps):
+        """Ctrl + mouse wheel or Ctrl + plus/minus: change the size in small steps. Applied after a short pause,
+        so a quick turn of the wheel redraws the window once."""
+        base = self._pending_scale if self._pending_scale is not None else self.scale
+        self._pending_scale = min(SCALE_MAX, max(SCALE_MIN, round((base + steps * SCALE_STEP) * 100) / 100))
+        self.scale_choice.set(f"{round(self._pending_scale * 100)} %")
+        if getattr(self, "_zoom_job", None):
+            self.root.after_cancel(self._zoom_job)
+        self._zoom_job = self.root.after(250, self._apply_pending_zoom)
+
+    def _apply_pending_zoom(self):
+        self._zoom_job = None
+        new, self._pending_scale = self._pending_scale, None
+        if new is not None:
+            self._apply_scale(new)
+
+    def _bind_zoom_keys(self):
+        self.root.bind_all("<Control-MouseWheel>", lambda e: self._zoom(1 if e.delta > 0 else -1))
+        for key in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
+            self.root.bind_all(key, lambda e: self._zoom(1))
+        for key in ("<Control-minus>", "<Control-KP_Subtract>"):
+            self.root.bind_all(key, lambda e: self._zoom(-1))
+        self.root.bind_all("<Control-Key-0>", lambda e: self._apply_scale(1.0))
+
+    def _apply_scale(self, new):
+        new = min(SCALE_MAX, max(SCALE_MIN, round(new, 2)))
         if abs(new - self.scale) < 0.001:
+            self.scale_choice.set(f"{round(self.scale * 100)} %")
             return
         # keep the window where it is, but resize it in step with the new UI size
         self.root.update_idletasks()
@@ -222,10 +274,17 @@ class App:
         factor = new / self.scale
         self.scale = new
         self.cfg["ui_scale"] = new
+        if "expanded_height" in self.cfg:
+            self.cfg["expanded_height"] = round(int(self.cfg["expanded_height"]) * factor)
         self.root.geometry(f"{round(w * factor)}x{round(h * factor)}+{x}+{y}")
-        self.cfg["geometry"] = self.root.geometry()
-        save_config(self.cfg)
+        self._save_geometry()
         self._rebuild()
+
+    def _save_geometry(self):
+        self.root.update_idletasks()
+        self.cfg["geometry"] = self.root.geometry()
+        self.cfg["dpi"] = round(self.dpi, 3)
+        save_config(self.cfg)
 
     def _rebuild(self):
         """Draw the whole window again (after a language or size change) and restore the last known state."""
@@ -428,8 +487,7 @@ class App:
         save_config(self.cfg)
 
     def close(self):
-        self.cfg["geometry"] = self.root.geometry()
-        save_config(self.cfg)
+        self._save_geometry()
         self.reader.stop()
         self.reader.join(timeout=2)
         session = self.tracker.end_session(closing=True)
@@ -438,7 +496,21 @@ class App:
         self.root.destroy()
 
 
+def enable_dpi_awareness():
+    """Tell Windows the app scales itself, so text stays sharp on screens with display scaling above 100 %."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)    # system DPI aware (Windows 8.1 and later)
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()     # older Windows
+        except Exception:  # noqa: BLE001
+            pass
+
+
 if __name__ == "__main__":
+    enable_dpi_awareness()
     root = tk.Tk()
     App(root)
     root.mainloop()
