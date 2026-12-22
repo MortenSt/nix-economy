@@ -9,6 +9,16 @@ backup/
 
 # Generated on first start
 .venv/
+.venv-build/
 gen/
 __pycache__/
 *.pyc
+
+# Built by build_exe.bat
+build/
+dist/
+*.spec
+
+# Made by tools/readme_html.py for the app package
+README.html
+build_log.txt

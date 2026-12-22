@@ -8,8 +8,9 @@ import datetime as dt
 import json
 import os
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-LANG_DIR = os.path.join(APP_DIR, "lang")
+from paths import RESOURCE_DIR
+
+LANG_DIR = os.path.join(RESOURCE_DIR, "lang")
 FALLBACK = "en"
 
 _texts = {}

@@ -14,9 +14,10 @@ import webbrowser
 import i18n
 from economy_core import APP_DIR, Database, load_config
 from i18n import fmt_number
+from paths import RESOURCE_DIR
 
 OUTPUT_PATH = os.path.join(APP_DIR, "history.html")
-VENDOR_DIR = os.path.join(APP_DIR, "vendor")
+VENDOR_DIR = os.path.join(RESOURCE_DIR, "vendor")
 CHART_FILES = ["chart.umd.min.js", "chartjs-adapter-date-fns.bundle.min.js"]
 
 TEXT_KEYS = [

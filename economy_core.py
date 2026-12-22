@@ -15,8 +15,10 @@ import sys
 import threading
 import time
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(APP_DIR, "gen"))
+from paths import DATA_DIR, RESOURCE_DIR
+
+APP_DIR = DATA_DIR   # where the player's own files are kept
+sys.path.insert(0, os.path.join(RESOURCE_DIR, "gen"))
 
 import grpc  # noqa: E402
 from sc.game.telemetry.v1 import api_pb2, api_pb2_grpc, types_pb2  # noqa: E402
