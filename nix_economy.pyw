@@ -14,7 +14,7 @@ import i18n
 from economy_core import Database, Reader, Tracker, load_config, save_config
 from i18n import fmt_number, t
 
-UI_SCALES = [0.75, 0.9, 1.0, 1.25, 1.5, 2.0]
+UI_SCALES = [0.75, 0.8, 0.9, 1.0, 1.25, 1.5, 2.0]
 BASE_WIDTH, BASE_HEIGHT = 460, 700
 
 BG, PANEL, BORDER, TEXT, MUTED, GOLD, GREEN, RED = (
