@@ -16,7 +16,7 @@ Made by and for members of the N.I.X. org, and free for anyone to use.
 4. [Using the app](#using-the-app)
 5. [How transactions are labelled](#how-transactions-are-labelled)
 6. [Limitations](#limitations)
-7. [Data and privacy](#data-and-privacy)
+7. [Data and privacy](#data-and-privacy) (and the [optional Game.log feature](#optional-pick-up-points-from-gamelog))
 8. [Troubleshooting](#troubleshooting)
 9. [Updating, translating and support](#updating-translating-and-support)
 10. [Rules, licence and trademarks](#rules-licence-and-trademarks)
@@ -28,6 +28,7 @@ Made by and for members of the N.I.X. org, and free for anyone to use.
 | **Live balance** | Your aUEC balance, with income, expenses, net and net per hour for the current session |
 | **Transaction log** | Every balance change is logged and labelled *Contract*, *Income*, *Expense* or *Fine* |
 | **Tracked contract** | Title, contract giver and current objective |
+| **Pick-up point** *(optional)* | Where to collect the cargo, read from the game's own Game.log, for example *Baijini Point (ArcCorp)* |
 | **Session summary** | Shown when a session ends: income, expenses, net, per hour, by category, largest income |
 | **History page** | Opens in your browser: balance over time, per day, per category, per location, best-paying contracts |
 | **Several characters** | Each character gets its own sessions and its own view on the history page |
@@ -36,6 +37,8 @@ Made by and for members of the N.I.X. org, and free for anyone to use.
 | **Languages** | English, Norsk, Deutsch, Français |
 
 **It only reads.** It never sends commands to the game, never presses keys and never automates anything. It never sends your data anywhere.
+
+By default it uses only the telemetry interface RSI provides for third-party tools. The optional pick-up feature also reads the game's local Game.log; see [Optional: pick-up points from Game.log](#optional-pick-up-points-from-gamelog).
 
 ## Install
 
@@ -88,6 +91,7 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 | **End session** | Ends the session now and shows its summary |
 | **Passphrase** | Enter a new telemetry passphrase |
 | **Always on top** | Keeps the window above the game (use windowed or borderless mode) |
+| **Pick-up points from Game.log** | Optional, off by default. Shows where to collect a contract's cargo. See below. |
 | **Hide title bar** | Removes the Windows title bar for a cleaner overlay. Move the window by dragging the top row, close it with **✕**, and resize it with the grip in the bottom-right corner. Right-click the top row to bring the title bar back. |
 
 **Keyboard and mouse**
@@ -101,6 +105,24 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 **Overlay tip:** for the smallest overlay, set the size to 60–80 %, tick **Hide title bar** and fold away everything except **Contract**. The window shrinks to show just your balance and your tracked contract. The app remembers your choices.
 
 **Sessions** end when you click *End session*, close the app, switch character, or have been away from the game for 10 minutes. The next balance from the game starts a new session.
+
+## Optional: pick-up points from Game.log
+
+The game's telemetry only gives a contract's main objective, usually the drop-off. Star Citizen also writes a log file, `Game.log`, in its `LIVE` folder. When you accept a contract, the log records where its objectives are: the planet or moon, and the position relative to it. With **Pick-up points from Game.log** ticked, the app reads that file and shows the pick-up point in the Contract section:
+
+| Where the pick-up is | Shown as |
+|---|---|
+| In orbit around Hurston, Crusader, ArcCorp or microTech | The planet's station, for example **Baijini Point (ArcCorp)** |
+| On or near the surface of those planets | **ArcCorp (surface)** |
+| Anywhere else (moons, other systems) | **near Daymar** |
+
+**Good to know**
+
+- It **only reads** `Game.log`, and keeps what it finds in memory while the app runs. Nothing from the log is saved or sent anywhere.
+- It works for contracts accepted during the current game session. The game starts a new log each time you start it.
+- If several open contracts have the same title, the app picks the one whose objective matches your tracked contract.
+- The app looks for `Game.log` in the usual install folders. If it can't find it, it asks you to choose the file.
+- **Rules:** `Game.log` is **not** one of the interfaces RSI designates for third-party tools in the *Star Citizen Developer Terms*. Many community tools read it, and it only shows what the game already shows you in the contract and on your HUD, but there is no written permission from RSI for it. That's why the feature is **off by default**: turning it on is your own choice.
 
 ## How transactions are labelled
 
@@ -130,6 +152,7 @@ Everything stays **on your own PC**. Nothing is shared with N.I.X., the author o
 | `economy.db` | Your balance changes (time, amount, label, location, ship, seat, movement, CrimeStat, tracked contract), sessions with character name, contracts and objectives, deaths and respawns |
 | `config.json` | Your settings and your **telemetry passphrase**. Don't share this file. |
 | `history.html`, `history_<character>.html` | The history pages, made when you click *History* |
+| `Game.log` (the game's own file, only if you turn on pick-up points) | Read only. Nothing from it is stored. |
 
 - **Network:** the app only talks to the game's telemetry service on your own computer (`127.0.0.1:2942`). The history page loads nothing from the internet. Option B downloads Python packages from PyPI once, during setup.
 - **Keeping and deleting:** data is kept until you delete it. To delete everything, close the app and delete the files above, or the whole folder.
@@ -157,7 +180,7 @@ Everything stays **on your own PC**. Nothing is shared with N.I.X., the author o
 
 ## Rules, licence and trademarks
 
-**Rules.** This app follows the *Star Citizen Developer Terms and Licence*. It is free and non-commercial, for Star Citizen only, uses only the interface RSI provides for third-party tools, only reads data about the player using it, keeps that data on the player's own device, and never triggers game actions or automates gameplay. Your use of the game is governed by the Star Citizen Terms of Service.
+**Rules.** This app follows the *Star Citizen Developer Terms and Licence*. It is free and non-commercial, for Star Citizen only, only reads data about the player using it, keeps that data on the player's own device, and never triggers game actions or automates gameplay. By default it uses only the interface RSI provides for third-party tools. The optional pick-up feature also reads the game's local `Game.log`, which RSI has not designated for third-party tools, so it is off unless you turn it on. Your use of the game is governed by the Star Citizen Terms of Service.
 
 **Licence.** This project, including its own code, is distributed under the *Star Citizen Developer Terms and Licence*. See [LICENSE](LICENSE). In short: you may use, adapt and share it for free, non-commercial Star Citizen projects. Third-party components are listed in [NOTICE.md](NOTICE.md).
 

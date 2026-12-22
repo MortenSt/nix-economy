@@ -5,13 +5,15 @@ All visible text comes from lang/<code>.json (see i18n.py). Switch language with
 """
 import ctypes
 import datetime as dt
+import os
 import queue
 import re
 import sys
 import time
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import gamelog
 import history
 import i18n
 from economy_core import Database, Reader, Tracker, load_config, save_config
@@ -61,6 +63,9 @@ class App:
         self.tracker = Tracker(self.db, notify=lambda kind, data: self.messages.put((kind, data)))
         self.reader = Reader(self.tracker, self._get_passphrase, notify=lambda kind, data: self.messages.put((kind, data)))
         self.reader.start()
+        self.game_log = None
+        if self.cfg.get("read_game_log"):
+            self._start_game_log()
         self.root.after(200, self._pump)
         self.root.after(1000, self._tick)
 
@@ -180,11 +185,14 @@ class App:
         ttk.Button(buttons, text=t("btn_passphrase"), command=self.ask_passphrase).pack(side="left")
         self.on_top = tk.BooleanVar(value=bool(self.cfg.get("always_on_top", False)))
         options = tk.Frame(body, bg=BG)
-        options.pack(fill="x", padx=self.px(14), pady=(0, self.px(10)))
+        options.pack(fill="x", padx=self.px(14), pady=(0, self.px(4)))
         ttk.Checkbutton(options, text=t("chk_on_top"), variable=self.on_top, command=self._set_on_top).pack(side="left")
         self.titlebar_var = tk.BooleanVar(value=self.hide_titlebar)
         ttk.Checkbutton(options, text=t("chk_hide_titlebar"), variable=self.titlebar_var,
                         command=lambda: self._set_titlebar(self.titlebar_var.get())).pack(side="left", padx=(self.px(12), 0))
+        self.game_log_var = tk.BooleanVar(value=bool(self.cfg.get("read_game_log", False)))
+        ttk.Checkbutton(body, text=t("chk_game_log"), variable=self.game_log_var, command=self._toggle_game_log).pack(
+            anchor="w", padx=self.px(14), pady=(0, self.px(10)))
 
         body = self._section("transactions", "sec_transactions", expand=True)
         self.table = ttk.Treeview(body, columns=("time", "amount", "category", "where"), show="headings", height=6)
@@ -410,6 +418,9 @@ class App:
             lines[0] += f"  —  {c['giver']}"
         if c["objective"]:
             lines.append(f"▸ {c['objective']}")
+        pickup = self._pickup_text(c)
+        if pickup:
+            lines.append(pickup)
         if c["total"]:
             lines.append(t("objectives", done=c["done"], total=c["total"]))
         self.contract.config(text="\n".join(lines), fg=TEXT)
@@ -503,6 +514,56 @@ class App:
         title = t("summary_title") + (f" – {session['player']}" if session.get("player") else "")
         messagebox.showinfo(title, "\n".join(lines), parent=self.root)
 
+    # ---------------------------------------------------------------- optional: pick-up points from Game.log
+    def _start_game_log(self):
+        path = self.cfg.get("game_log_path") or gamelog.find_game_log()
+        if not path or not os.path.isfile(path):
+            messagebox.showinfo(t("game_log_title"), t("game_log_choose"), parent=self.root)
+            path = filedialog.askopenfilename(parent=self.root, title=t("game_log_title"),
+                                              filetypes=[("Game.log", "Game.log"), ("*.log", "*.log")])
+            if not path:
+                return False
+            self.cfg["game_log_path"] = path
+            save_config(self.cfg)
+        self.game_log = gamelog.GameLogWatcher(path)
+        self.game_log.start()
+        self.root.after(3000, self._refresh_pickup)
+        return True
+
+    def _toggle_game_log(self):
+        on = self.game_log_var.get()
+        if on and not self.game_log:
+            on = self._start_game_log()
+            self.game_log_var.set(on)
+        elif not on and self.game_log:
+            self.game_log.stop()
+            self.game_log = None
+        self.cfg["read_game_log"] = bool(on)
+        save_config(self.cfg)
+        self._on_contract(None if self.last["contract"] == "none" else self.last["contract"])
+
+    def _pickup_text(self, c):
+        if not self.game_log or not c:
+            return ""
+        places = self.game_log.pickups_for(c.get("title"), c.get("objective"), c.get("id"))
+        texts = []
+        for kind, station, body in places:
+            if kind == "station":
+                texts.append(t("pickup_station", station=station, body=body))
+            elif kind == "surface":
+                texts.append(t("pickup_surface", body=body))
+            else:
+                texts.append(t("pickup_near", body=body))
+        return t("pickup_label", places=", ".join(texts)) if texts else ""
+
+    def _refresh_pickup(self):
+        """The log is read in the background: show a pick-up point as soon as it has been found."""
+        if not self.game_log:
+            return
+        if self.last["contract"] != "none":
+            self._on_contract(self.last["contract"])
+        self.root.after(3000, self._refresh_pickup)
+
     # ---------------------------------------------------------------- title bar and moving the window
     def _drag_start(self, event):
         self._drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
@@ -554,6 +615,8 @@ class App:
         self._save_geometry()
         self.reader.stop()
         self.reader.join(timeout=2)
+        if self.game_log:
+            self.game_log.stop()
         session = self.tracker.end_session(closing=True)
         if session:
             self.show_summary(session)

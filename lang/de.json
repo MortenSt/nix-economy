@@ -111,5 +111,12 @@
   "sec_transactions": "Transaktionen",
   "sec_controls": "Steuerung",
   "chk_hide_titlebar": "Titelleiste ausblenden",
-  "menu_close": "Schließen"
+  "menu_close": "Schließen",
+  "chk_game_log": "Abholorte aus Game.log",
+  "pickup_label": "⤷ Abholung: {places}",
+  "pickup_station": "{station} ({body})",
+  "pickup_surface": "{body} (Oberfläche)",
+  "pickup_near": "nahe {body}",
+  "game_log_title": "Game.log",
+  "game_log_choose": "Game.log wurde an den üblichen Orten nicht gefunden.\nWähle Game.log im LIVE-Ordner von Star Citizen."
 }

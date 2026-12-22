@@ -111,5 +111,12 @@
   "sec_transactions": "Transactions",
   "sec_controls": "Controls",
   "chk_hide_titlebar": "Hide title bar",
-  "menu_close": "Close"
+  "menu_close": "Close",
+  "chk_game_log": "Pick-up points from Game.log",
+  "pickup_label": "⤷ Pick-up: {places}",
+  "pickup_station": "{station} ({body})",
+  "pickup_surface": "{body} (surface)",
+  "pickup_near": "near {body}",
+  "game_log_title": "Game.log",
+  "game_log_choose": "Game.log was not found in the usual places.\nChoose Game.log in your Star Citizen LIVE folder."
 }
