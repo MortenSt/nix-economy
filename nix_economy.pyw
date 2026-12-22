@@ -1,0 +1,392 @@
+"""N.I.X. Economy – live window for your aUEC balance in Star Citizen.
+
+Unofficial and independent: neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
+All visible text comes from lang/<code>.json (see i18n.py). Switch language with the menu at the top right.
+"""
+import datetime as dt
+import queue
+import time
+import tkinter as tk
+from tkinter import messagebox, simpledialog, ttk
+
+import history
+import i18n
+from economy_core import Database, Reader, Tracker, load_config, save_config
+from i18n import fmt_number, t
+
+UI_SCALES = [0.75, 0.9, 1.0, 1.25, 1.5, 2.0]
+BASE_WIDTH, BASE_HEIGHT = 460, 700
+
+BG, PANEL, BORDER, TEXT, MUTED, GOLD, GREEN, RED = (
+    "#0b0f14", "#121922", "#1f2a36", "#d6dde6", "#7d8a99", "#f2b544", "#3ddc97", "#ff6b6b")
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.db = Database()
+        self.cfg = load_config()
+        save_config(self.cfg)                      # rewrites settings from the old version with the new key names
+        i18n.set_language(self.cfg.get("language", "en"))
+        self.scale = float(self.cfg.get("ui_scale", 1.0))   # UI size, e.g. 0.75 for a small overlay
+        self.messages = queue.Queue()
+        self.needs_passphrase = not self.cfg.get("passphrase")
+        self.session_id = None
+        self.session_start = None
+        self.income = self.expenses = 0
+        # last values received, so the window can be redrawn after a language change
+        self.last = {"connection": None, "status": None, "contract": "none"}
+
+        root.configure(bg=BG)
+        root.geometry(self.cfg.get("geometry", f"{self.px(BASE_WIDTH)}x{self.px(BASE_HEIGHT)}"))
+        root.attributes("-topmost", bool(self.cfg.get("always_on_top", False)))
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self._style()
+        self._build()
+
+        self.tracker = Tracker(self.db, notify=lambda kind, data: self.messages.put((kind, data)))
+        self.reader = Reader(self.tracker, self._get_passphrase, notify=lambda kind, data: self.messages.put((kind, data)))
+        self.reader.start()
+        self.root.after(200, self._pump)
+        self.root.after(1000, self._tick)
+
+    # ---------------------------------------------------------------- look
+    def fs(self, size):
+        """Font size scaled to the chosen UI size."""
+        return max(6, round(size * self.scale))
+
+    def px(self, n):
+        """Distance in pixels scaled to the chosen UI size."""
+        return round(n * self.scale)
+
+    def _style(self):
+        s = ttk.Style()
+        s.theme_use("clam")
+        s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, bordercolor=BORDER,
+                    lightcolor=BORDER, darkcolor=BORDER, borderwidth=0, rowheight=self.px(22), font=("Segoe UI", self.fs(9)))
+        s.configure("Treeview.Heading", background=BG, foreground=MUTED, bordercolor=BORDER, lightcolor=BG, darkcolor=BG,
+                    relief="flat", font=("Segoe UI", self.fs(8)))
+        s.map("Treeview", background=[("selected", BORDER)])
+        s.configure("TButton", background=PANEL, foreground=GOLD, bordercolor=BORDER, font=("Segoe UI", self.fs(9), "bold"))
+        s.map("TButton", background=[("active", BORDER)])
+        s.configure("TCheckbutton", background=BG, foreground=MUTED, font=("Segoe UI", self.fs(8)))
+        s.configure("TCombobox", fieldbackground=PANEL, background=PANEL, foreground=TEXT, arrowcolor=MUTED,
+                    bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
+        s.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", TEXT)])
+        self.root.option_add("*TCombobox*Listbox.background", PANEL)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+
+    def _label(self, parent, text, **kw):
+        kw.setdefault("bg", parent["bg"])
+        kw.setdefault("fg", TEXT)
+        return tk.Label(parent, text=text, **kw)
+
+    def _build(self):
+        self.root.title(t("app_name"))
+        top = tk.Frame(self.root, bg=BG)
+        top.pack(fill="x", padx=self.px(14), pady=(self.px(12), self.px(0)))
+        self._label(top, t("app_title"), fg=GOLD, font=("Segoe UI", self.fs(11), "bold")).pack(side="left")
+
+        # language menu: one entry per file in lang/
+        self.languages = i18n.available()
+        self.language_choice = tk.StringVar(value=self.languages.get(i18n.language(), i18n.language()))
+        menu = ttk.Combobox(top, textvariable=self.language_choice, values=list(self.languages.values()),
+                            state="readonly", width=8, font=("Segoe UI", self.fs(8)))
+        menu.pack(side="right", padx=(self.px(8), 0))
+        menu.bind("<<ComboboxSelected>>", self._change_language)
+
+        # UI size menu: makes the window smaller or larger, e.g. for use as an overlay on the game
+        self.scale_choice = tk.StringVar(value=f"{round(self.scale * 100)} %")
+        sizes = ttk.Combobox(top, textvariable=self.scale_choice, values=[f"{round(v * 100)} %" for v in UI_SCALES],
+                             state="readonly", width=6, font=("Segoe UI", self.fs(8)))
+        sizes.pack(side="right", padx=(self.px(8), 0))
+        sizes.bind("<<ComboboxSelected>>", self._change_scale)
+        self.status = self._label(top, t("starting"), fg=MUTED, font=("Segoe UI", self.fs(9)))
+        self.status.pack(side="right")
+
+        self.balance = self._label(self.root, "— aUEC", bg=BG, font=("Segoe UI", self.fs(26), "bold"))
+        self.balance.pack(anchor="w", padx=self.px(14), pady=(self.px(6), self.px(0)))
+        self.where = self._label(self.root, "", bg=BG, fg=MUTED, font=("Segoe UI", self.fs(9)), wraplength=self.px(430), justify="left")
+        self.where.pack(anchor="w", padx=self.px(14))
+
+        cards = tk.Frame(self.root, bg=BG)
+        cards.pack(fill="x", padx=self.px(10), pady=self.px(10))
+        self.values = {}
+        for i, (key, name) in enumerate([("card_session_net", "net"), ("card_per_hour", "per_hour"),
+                                         ("card_income", "income"), ("card_expenses", "expenses")]):
+            card = tk.Frame(cards, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+            card.grid(row=i // 2, column=i % 2, sticky="nsew", padx=self.px(4), pady=self.px(4))
+            cards.columnconfigure(i % 2, weight=1)
+            self._label(card, t(key).upper(), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(anchor="w", padx=self.px(10), pady=(self.px(6), self.px(0)))
+            value = self._label(card, "0", font=("Segoe UI", self.fs(15), "bold"))
+            value.pack(anchor="w", padx=self.px(10), pady=(self.px(0), self.px(6)))
+            self.values[name] = value
+        self.session_info = self._label(self.root, "", bg=BG, fg=MUTED, font=("Segoe UI", self.fs(8)))
+        self.session_info.pack(anchor="w", padx=self.px(14))
+
+        self.contract = self._label(self.root, "", bg=PANEL, fg=TEXT, font=("Segoe UI", self.fs(9)), wraplength=self.px(420),
+                                    justify="left", anchor="w", padx=self.px(10), pady=self.px(6))
+        self.contract.pack(fill="x", padx=self.px(14), pady=(self.px(8), self.px(0)))
+
+        buttons = tk.Frame(self.root, bg=BG)
+        buttons.pack(side="bottom", fill="x", padx=self.px(14), pady=(self.px(0), self.px(12)))
+        ttk.Button(buttons, text=t("btn_history"), command=self.show_history).pack(side="left")
+        ttk.Button(buttons, text=t("btn_end_session"), command=self.end_session).pack(side="left", padx=self.px(6))
+        ttk.Button(buttons, text=t("btn_passphrase"), command=self.ask_passphrase).pack(side="left")
+        self.on_top = tk.BooleanVar(value=bool(self.cfg.get("always_on_top", False)))
+        ttk.Checkbutton(buttons, text=t("chk_on_top"), variable=self.on_top, command=self._set_on_top).pack(side="right")
+
+        frame = tk.Frame(self.root, bg=BG)
+        frame.pack(fill="both", expand=True, padx=self.px(14), pady=self.px(10))
+        self.table = ttk.Treeview(frame, columns=("time", "amount", "category", "where"), show="headings", height=6)
+        for col, key, width, anchor in [("time", "col_time", 52, "w"), ("amount", "col_amount", 95, "e"),
+                                        ("category", "col_category", 90, "w"), ("where", "col_where", 200, "w")]:
+            self.table.heading(col, text=t(key), anchor=anchor)
+            self.table.column(col, width=self.px(width), anchor=anchor, stretch=(col == "where"))
+        self.table.tag_configure("pos", foreground=GREEN)
+        self.table.tag_configure("neg", foreground=RED)
+        self.table.pack(fill="both", expand=True)
+
+    def _change_language(self, _=None):
+        name = self.language_choice.get()
+        code = next((k for k, v in self.languages.items() if v == name), "en")
+        if code == i18n.language():
+            return
+        i18n.set_language(code)
+        self.cfg["language"] = code
+        save_config(self.cfg)
+        self._rebuild()
+
+    def _change_scale(self, _=None):
+        try:
+            new = int(self.scale_choice.get().split()[0]) / 100
+        except ValueError:
+            return
+        if abs(new - self.scale) < 0.001:
+            return
+        # keep the window where it is, but resize it in step with the new UI size
+        self.root.update_idletasks()
+        w, h = self.root.winfo_width(), self.root.winfo_height()
+        x, y = self.root.winfo_x(), self.root.winfo_y()
+        factor = new / self.scale
+        self.scale = new
+        self.cfg["ui_scale"] = new
+        self.root.geometry(f"{round(w * factor)}x{round(h * factor)}+{x}+{y}")
+        self.cfg["geometry"] = self.root.geometry()
+        save_config(self.cfg)
+        self._rebuild()
+
+    def _rebuild(self):
+        """Draw the whole window again (after a language or size change) and restore the last known state."""
+        for child in self.root.winfo_children():
+            child.destroy()
+        self._style()
+        self._build()
+        # show the last known state again
+        if self.last["connection"]:
+            self._on_connection(self.last["connection"])
+        if self.last["status"]:
+            self._on_status(self.last["status"])
+        self._on_contract(None if self.last["contract"] == "none" else self.last["contract"])
+        self._on_refresh(None)
+        self._update_totals()
+        self._show_session_info()
+
+    # ---------------------------------------------------------------- passphrase
+    def _get_passphrase(self):
+        """Called from the reader thread. Asks the main thread for the passphrase when it is missing."""
+        if self.needs_passphrase:
+            self.messages.put(("ask_passphrase", None))
+            return None
+        return self.cfg.get("passphrase")
+
+    def ask_passphrase(self, message=None):
+        if getattr(self, "_asking", False):
+            return
+        self._asking = True
+        try:
+            passphrase = simpledialog.askstring(t("pp_title"), (message + "\n\n" if message else "") + t("pp_prompt"),
+                                                show="•", parent=self.root)
+        finally:
+            self._asking = False
+        if passphrase:
+            self.cfg["passphrase"] = passphrase.strip()
+            save_config(self.cfg)
+            self.needs_passphrase = False
+            if self.reader.call is not None:
+                try:
+                    self.reader.call.cancel()   # reconnect with the new passphrase
+                except Exception:  # noqa: BLE001
+                    pass
+
+    # ---------------------------------------------------------------- messages from the tracker
+    def _pump(self):
+        try:
+            while True:
+                kind, data = self.messages.get_nowait()
+                getattr(self, "_on_" + kind, lambda d: None)(data)
+        except queue.Empty:
+            pass
+        self.root.after(200, self._pump)
+
+    def _on_connection(self, value):
+        self.last["connection"] = value
+        code, detail = value
+        text = t("conn_" + code, detail=detail) if code == "error" else t("conn_" + code)
+        colour = GREEN if code == "connected" else MUTED if code in ("connecting", "waiting") else RED
+        self.status.config(text="● " + text, fg=colour)
+
+    def _on_ask_passphrase(self, _):
+        if self.needs_passphrase:
+            self.ask_passphrase()
+
+    def _on_bad_passphrase(self, _):
+        self.needs_passphrase = True
+        self._on_connection(("bad_passphrase", ""))
+        self.ask_passphrase(t("pp_rejected"))
+
+    def _on_session(self, session_id):
+        self.session_id = session_id
+        session = self.db.query("SELECT * FROM sessions WHERE id=?", (session_id,))[0]
+        self.session_start = session["start_ts"]
+        self.income = self.expenses = 0
+        for item in self.table.get_children():
+            self.table.delete(item)
+        self._update_totals()
+        self._show_session_info()
+
+    def _on_session_end(self, session_id):
+        self.show_summary(session_id)
+        self.session_id = None
+
+    def _on_status(self, d):
+        self.last["status"] = d
+        self.balance.config(text=f"{fmt_number(d['balance'])} aUEC")
+        parts = [d.get("player", ""), d.get("location", "")]
+        if d.get("vehicle"):
+            parts.append(d["vehicle"])
+        self.where.config(text="  ·  ".join(p for p in parts if p))
+
+    def _on_contract(self, c):
+        self.last["contract"] = c if c else "none"
+        if not c:
+            self.contract.config(text=t("no_contract"), fg=MUTED)
+            return
+        lines = [c["title"] or t("untitled")]
+        if c["giver"]:
+            lines[0] += f"  —  {c['giver']}"
+        if c["objective"]:
+            lines.append(f"▸ {c['objective']}")
+        if c["total"]:
+            lines.append(t("objectives", done=c["done"], total=c["total"]))
+        self.contract.config(text="\n".join(lines), fg=TEXT)
+
+    def _on_transaction(self, tx):
+        if tx["amount"] > 0:
+            self.income += tx["amount"]
+        else:
+            self.expenses += tx["amount"]
+        self._add_row(tx, first=True)
+        self._update_totals()
+
+    def _on_refresh(self, _):
+        """Categories can change afterwards (contract payout): reload the list."""
+        for item in self.table.get_children():
+            self.table.delete(item)
+        if self.session_id is None:
+            return
+        for tx in self.db.query("SELECT * FROM transactions WHERE session_id=? ORDER BY ts DESC LIMIT 200",
+                                (self.session_id,)):
+            self._add_row(tx)
+
+    def _add_row(self, tx, first=False):
+        if tx["category"] == "contract":
+            where = tx.get("contract_title")
+        else:
+            where = (tx.get("location") or "").split(" › ")[-1]
+        self.table.insert("", 0 if first else "end", tags=("pos" if tx["amount"] > 0 else "neg",), values=(
+            dt.datetime.fromtimestamp(tx["ts"]).strftime("%H:%M"), fmt_number(tx["amount"], True),
+            i18n.category_name(tx["category"]), where or ""))
+
+    def _update_totals(self):
+        net = self.income + self.expenses
+        hours = max((time.time() - self.session_start) / 3600, 1e-9) if self.session_start else 0
+        for name, value in [("net", net), ("income", self.income), ("expenses", self.expenses),
+                            ("per_hour", net / hours if hours > 1 / 60 else 0)]:
+            self.values[name].config(text=fmt_number(round(value), True),
+                                     fg=GREEN if value > 0 else RED if value < 0 else TEXT)
+
+    def _show_session_info(self):
+        if self.session_start and self.session_id:
+            self.session_info.config(text=t("session_started",
+                                            time=dt.datetime.fromtimestamp(self.session_start).strftime("%H:%M"),
+                                            duration=i18n.fmt_duration(time.time() - self.session_start)))
+
+    def _tick(self):
+        self._show_session_info()
+        if self.session_start and self.session_id:
+            self._update_totals()
+        self.root.after(15000, self._tick)
+
+    # ---------------------------------------------------------------- buttons
+    def show_history(self):
+        try:
+            history.build_all(self.db, current_player=self.tracker.player)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(t("history_title"), t("history_error", error=e), parent=self.root)
+
+    def end_session(self):
+        if self.tracker.session_id is None:
+            messagebox.showinfo(t("session_title"), t("no_session"), parent=self.root)
+            return
+        self.tracker.end_session()   # the next balance from the game starts a new session
+
+    def show_summary(self, session_id):
+        s = self.db.session_summary(session_id)
+        if not s or s["count"] == 0:
+            return
+        session = s["session"]
+        end = session["end_ts"] or time.time()
+        lines = [
+            t("summary_header", start=i18n.fmt_time(session["start_ts"], short=True),
+              end=dt.datetime.fromtimestamp(end).strftime("%H:%M"), duration=i18n.fmt_duration(s["duration_s"])),
+            "",
+            t("summary_income", value=fmt_number(s["income"], True)),
+            t("summary_expenses", value=fmt_number(s["expenses"], True)),
+            t("summary_net", value=fmt_number(s["net"], True)),
+            t("summary_per_hour", value=fmt_number(round(s["per_hour"]), True)),
+            t("summary_balance", start=fmt_number(session["start_balance"] or 0),
+              end=fmt_number(session["end_balance"] or 0)),
+        ]
+        if s["by_category"]:
+            lines += ["", t("summary_by_category")] + [f"  {i18n.category_name(k)}: {fmt_number(v, True)}"
+                                                       for k, v in s["by_category"]]
+        if s["top_sources"]:
+            lines += ["", t("summary_top_income")] + [f"  {k or t('unknown_location')}: {fmt_number(v, True)}"
+                                                      for k, v in s["top_sources"]]
+        done = [c for c in s["contracts"] if c["objectives_total"] and c["objectives_done"] >= c["objectives_total"]]
+        if s["contracts"]:
+            lines += ["", t("summary_contracts", count=len(s["contracts"]), done=len(done))]
+        title = t("summary_title") + (f" – {session['player']}" if session.get("player") else "")
+        messagebox.showinfo(title, "\n".join(lines), parent=self.root)
+
+    def _set_on_top(self):
+        self.root.attributes("-topmost", self.on_top.get())
+        self.cfg["always_on_top"] = self.on_top.get()
+        save_config(self.cfg)
+
+    def close(self):
+        self.cfg["geometry"] = self.root.geometry()
+        save_config(self.cfg)
+        self.reader.stop()
+        self.reader.join(timeout=2)
+        session = self.tracker.end_session(closing=True)
+        if session:
+            self.show_summary(session)
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    App(root)
+    root.mainloop()

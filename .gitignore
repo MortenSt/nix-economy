@@ -1,0 +1,14 @@
+# Personal data – never commit these
+config.json
+economy.db
+economy.db-journal
+okonomi.db
+history.html
+history_*.html
+backup/
+
+# Generated on first start
+.venv/
+gen/
+__pycache__/
+*.pyc
