@@ -8,6 +8,8 @@ N.I.X. Economy is a small Windows app that keeps track of your in-game aUEC bala
 
 Made by and for members of the N.I.X. org, and free for anyone to use.
 
+**Player guide (PDF, with pictures):** [docs/NIX-Economy-Player-Guide.pdf](docs/NIX-Economy-Player-Guide.pdf)
+
 ## Contents
 
 1. [Features](#features)
@@ -209,6 +211,8 @@ Everything stays **on your own PC**. Nothing is shared with N.I.X., the author o
 **Updating.** Download the new version and put its files in the same folder, replacing the old ones. Your `economy.db`, `config.json`, `knowledge.json` and `logistics.json` are kept. With Option B, delete the `gen` folder if the release notes say the telemetry files changed.
 
 **Translating.** All text is in `lang/<code>.json`. Copy `lang/en.json` to a new file, for example `lang/es.json`, translate the values, and keep the keys and the `{placeholders}` as they are. Also set `_language_name`, `_number_locale`, `_thousands_sep` and the date formats. The language then appears in the menu. Missing text falls back to English.
+
+**Player guide.** `docs/NIX-Economy-Player-Guide.pdf` is made from the program itself by `tools/guide/make_guide.py`. Whenever a change to the program changes what players see (a feature, a button, a text, the version number), run `python tools/guide/make_guide.py` and commit the new PDF together with the change. It runs in a throw-away copy of the program with simulated play data, so it never touches your own data. What it needs is listed at the top of `make_guide.py`.
 
 **Support and privacy questions.** Open an issue on this repository's **Issues** page. Don't post your passphrase or your `economy.db` there.
 

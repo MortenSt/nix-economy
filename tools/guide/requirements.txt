@@ -1,0 +1,5 @@
+# Extra packages for tools/guide/make_guide.py (on top of the program's own requirements.txt)
+grpcio-tools
+reportlab
+pillow
+playwright
