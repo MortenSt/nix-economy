@@ -91,7 +91,7 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 | **History** | Opens the history page in your browser, with one view per character |
 | **End session** | Ends the session now and shows its summary |
 | **Passphrase** | Enter a new telemetry passphrase |
-| **Logistics** | Opens N.I.X. Logistics, the route, cargo and fuel planner (see below) |
+| **Logistics** | Shows or hides N.I.X. Logistics, the route, cargo and fuel planner (see below) |
 | **Always on top** | Keeps the window above the game (use windowed or borderless mode) |
 | **Pick-up points from Game.log** | Optional, off by default. Shows where to collect a contract's cargo. See below. |
 | **Hide title bar** | Removes the Windows title bar for a cleaner overlay. Move the window by dragging the top row, close it with **✕**, and resize it with the grip in the bottom-right corner. Right-click the top row to bring the title bar back. |
@@ -110,25 +110,34 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 
 ## N.I.X. Logistics
 
-Click **Logistics** to open a route, cargo and fuel planner in its own window. Enter your contracts with their pick-ups and drop-offs, and it orders the stops, tracks cargo load and quantum fuel, and shows earned and potential aUEC per hour.
+A route, cargo and fuel planner in a second window with the same look as N.I.X. Economy: dark, any size, always on top if you like and without the Windows title bar if you like, so it can sit on top of the game in windowed or borderless mode. Enter your contracts with their pick-ups and drop-offs, and it orders the stops, tracks cargo load and quantum fuel, and shows earned and potential aUEC per hour.
+
+**Show and hide it** with the **Logistics** button, or with a key that works while you play (**Ctrl+Shift+L** unless you choose another under *Controls*). Click **▴** to fold it to one line that shows only the next stop; **▾** opens it again. **✕** hides it. Ctrl + mouse wheel or Ctrl +/− changes its size, as in the main window. Right-click the top row for *Always on top* and *Hide title bar*.
+
+| Section | What it does |
+|---|---|
+| **Overview** | Earned, potential, time and aUEC per hour; cargo on board, quantum fuel, and how many of the game's 10 contract slots you use |
+| **Route** | The stops in order and what to load or unload at each. ▲▼ change the order, and **↻ Reset route** plans the best order again. At the first stop, **Done ✓** asks what you actually moved and the quantum fuel shown in NAV mode; the fuel reading teaches the planner the real distance of that route |
+| **From the game** | Contracts you accept (needs *Pick-up points from Game.log*) |
+| **Add contract** | Name, reward, and a line per pick-up and drop-off. Big contracts are split into trips if they don't fit in the ship |
+| **Contracts** | Your active contracts, their progress and reward. **Edit** puts a contract back in the form to correct any detail, also how much has been picked up and delivered. **End ▾** abandons it, marks it as failed (bugged) or as completed: it leaves the route and its earnings so far stay. Ended contracts are listed below, where **Restore** makes one active again and **Forget** deletes it |
+| **Ship and location** | Your location, ship, cargo size, fuel tank, fuel now and quantum drive |
+| **Controls** | Backup, Restore, Report, Reset, window options and the show/hide key |
+| **Log** | What you have done this session |
 
 **It follows the game.** While N.I.X. Economy is connected, the planner picks the ship you sit in and the place you are at. You can still choose something else; it follows again the next time you move or change ship. If a ship's cargo size isn't known, type it once and it is remembered.
 
+**It follows your route, not only its own.** If you fly somewhere else than the next planned stop, the route is planned again from where you are. While you sit in the pilot seat it reads your quantum fuel, and each quantum jump measures the fuel your ship and drive really use per Gm and the real distance between the two places, so the fuel estimates get better as you fly.
+
 **It learns as you play.** Places you visit, ships you fly, contract titles and commodities are added to the lists by themselves. With **Pick-up points from Game.log** on, it also learns the named destinations in your contracts and, the first time you complete a pick-up or drop-off, the name of that place. Old logs in the game's `logbackups` folder are read once, so you start with what you have done before.
 
-**From the Game.** With **Pick-up points from Game.log** on, the contracts you accept appear in the *From the Game* panel with their cargo, pick-ups and drop-offs. The panel also shows how many of your 10 contract slots are in use. Click **FILL FORM**, type the reward (the log doesn't say it) and click **ADD TO MANIFEST**. A pick-up or drop-off the app can't name yet is shown in yellow, for example *near Daymar*; you can type the right name in the form.
+**From the game.** With **Pick-up points from Game.log** on, the contracts you accept appear here with their cargo, pick-ups and drop-offs. Click **Fill form**, type the reward (the log doesn't say it) and click **Add contract**. A place the app can't name yet is shown in yellow, for example *near Daymar*; you can type the right name in the form. For contracts with several pick-ups and one drop-off the game only gives the total to deliver: it is shared evenly between the pick-ups as a yellow estimate, and when you correct one, the rest is shared again.
 
-- It opens in **Microsoft Edge** (or Chrome) as an app window, without tabs or an address bar. Edge comes with Windows 10 and 11.
-- The page is served by N.I.X. Economy itself, only on your own PC (`http://127.0.0.1:47290`). Keep N.I.X. Economy open while you use it.
-- Its data is kept by the browser for that address. Use **BACKUP** now and then to save everything to a file, and **RESTORE** to load a backup again. **EXPORT** writes a shorter report and can't be restored.
+**Contracts follow the game** (with *Pick-up points from Game.log* on). When you hand in a contract in the game, it is marked completed here and its earnings set to what the game actually paid. When you abandon it in the game, it is abandoned here too. The game drops all contracts when you leave the universe, by going back to the menu, being logged out for being AFK, or restarting, so those contracts are ended as abandoned here too. If one of them was wrong to end, click **Restore**.
 
-**Moving data from the web version (Covalex Logistics Companion V54).** Open the old page in Edge, press **F12**, open **Console**, paste this line and press Enter (Edge may first ask you to type *allow pasting*):
+**Backup and restore.** The planner's data is saved in `logistics.json`. **Backup** writes a copy to a file of your choice and **Restore** loads one, also a BACKUP file from the earlier web version of the planner. **Report** writes a shorter summary that can't be restored.
 
-```
-(() => { const d = localStorage.getItem('covalex_v54_state'); if (!d) { alert('No saved data found'); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([d], {type: 'application/json'})); a.download = 'logistics_backup.json'; a.click(); })()
-```
-
-Then click **RESTORE** in N.I.X. Logistics and choose the downloaded `logistics_backup.json`.
+**The keyboard shortcut** only notices the key combination (Windows *RegisterHotKey*); it never sends anything to the game.
 
 ## Optional: pick-up points from Game.log
 
@@ -179,7 +188,7 @@ Everything stays **on your own PC**. Nothing is shared with N.I.X., the author o
 | `history.html`, `history_<character>.html` | The history pages, made when you click *History* |
 | `knowledge.json` | What the app has learned: place names with their positions relative to a planet or moon, ships you have flown and the cargo sizes, contract titles, commodities, and which old logs it has read |
 | `Game.log` and old logs in `logbackups` (only if you turn on pick-up points) | Read only. Only what is listed under `knowledge.json` is kept. |
-| N.I.X. Logistics data | Kept by Edge (or Chrome) for `http://127.0.0.1:47290` on your PC. Save a copy with **BACKUP**. |
+| `logistics.json` | N.I.X. Logistics: your contracts, route, earnings, log, ship settings and measured route distances |
 
 - **Network:** the app only talks to the game's telemetry service on your own computer (`127.0.0.1:2942`). The history page loads nothing from the internet. Option B downloads Python packages from PyPI once, during setup.
 - **Keeping and deleting:** data is kept until you delete it. To delete everything, close the app and delete the files above, or the whole folder.
@@ -197,7 +206,7 @@ Everything stays **on your own PC**. Nothing is shared with N.I.X., the author o
 
 ## Updating, translating and support
 
-**Updating.** Download the new version and put its files in the same folder, replacing the old ones. Your `economy.db` and `config.json` are kept. With Option B, delete the `gen` folder if the release notes say the telemetry files changed.
+**Updating.** Download the new version and put its files in the same folder, replacing the old ones. Your `economy.db`, `config.json`, `knowledge.json` and `logistics.json` are kept. With Option B, delete the `gen` folder if the release notes say the telemetry files changed.
 
 **Translating.** All text is in `lang/<code>.json`. Copy `lang/en.json` to a new file, for example `lang/es.json`, translate the values, and keep the keys and the `{placeholders}` as they are. Also set `_language_name`, `_number_locale`, `_thousands_sep` and the date formats. The language then appears in the menu. Missing text falls back to English.
 

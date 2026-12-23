@@ -39,6 +39,10 @@ LIVE_WINDOW_S = 60     # only lines this fresh are tied to where telemetry says 
 RE_TIME = re.compile(r"^<(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)")
 RE_PLANET = re.compile(r"Planet '([^']+)' \(entity (\d+)\)")
 RE_ACCEPTED = re.compile(r'Added notification "Contract Accepted:\s+(.+?)\s*: "\s.*?MissionId: \[([0-9a-f-]{36})\]')
+RE_JOIN_PU = re.compile(r"\{Join PU\}")
+RE_TO_MENU = re.compile(r"CSessionManager::RequestFrontEnd\] Started")
+RE_AWARDED = re.compile(r'Added notification "Awarded ([\d,.\s]+) aUEC')
+RE_COMPLETE = re.compile(r'Added notification "Contract Complete:.*?MissionId: \[([0-9a-f-]{36})\]')
 RE_ENDED = re.compile(r"<MissionEnded> Received MissionEnded push message for: mission_id ([0-9a-f-]{36})")
 RE_MARKER = re.compile(r"CreateMarker> Creating objective marker: missionId \[([0-9a-f-]{36})\], "
                        r"generator name \[([^\]]*)\], contract \[([^\]]*)\], contractDefinitionId\[([^\]]*)\], "
@@ -120,20 +124,36 @@ def pretty_contract(internal):
     return " · ".join(x for x in (" ".join(words[-1:]), parts[1], grade) if x)
 
 
+def commodity_hint(internal):
+    """The cargo named in the internal contract name, for contracts whose log has no "New Objective" notices:
+    'HaulCargo_Multi3ToSingle_Waste_Waste_Stanton_BulkGrade' -> 'Waste',
+    'HaulCargo_AToB_Processed_ProcessedFood_Stanton_BulkGrade' -> 'Processed Food'. Mixed or abbreviated -> None."""
+    parts = (internal or "").split("_")
+    if len(parts) < 5 or parts[0] != "HaulCargo" or parts[2] in ("Interstellar",) or parts[3] in ("Mixed",):
+        return None
+    if re.match(r"^(Stanton|Pyro|Nyx)\d*$", parts[2]):
+        return None
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", parts[3])
+
+
 class LogState:
     """What one Game.log says about bodies and missions."""
 
     def __init__(self):
+        self.started = None         # when you last joined the universe (or the log began): the game session
         self.bodies = {}            # entity id -> body name
         self.missions = {}          # mission id -> record (see _mission)
         self.order = 0
+        self.last_ended = None      # (mission id, time): the payout notice that follows names no mission
 
     def mission(self, mission_id):
         if mission_id not in self.missions:
             self.order += 1
             self.missions[mission_id] = {
                 "title": None, "ended": False, "order": self.order, "definition": None, "generator": None,
-                "contract": None, "objectives": set(), "markers": {}, "texts": {}, "done": set(), "ts": None}
+                "contract": None, "objectives": set(), "markers": {}, "texts": {}, "done": set(), "ts": None,
+                "completed": False, "ended_ts": None, "awarded": None, "lost": False,
+                "activity": set()}   # pick-up / drop-off objectives the game has reported loading or unloading at
         return self.missions[mission_id]
 
 
@@ -154,7 +174,7 @@ class GameLogWatcher(threading.Thread):
             self._backfill()
         except Exception:   # an odd old log must never stop the live reading
             pass
-        position, size_seen = 0, 0
+        position, size_seen, first_line = 0, 0, None
         while not self.stop_event.is_set():
             if not self.path or not os.path.isfile(self.path):
                 self.path = self.path if self.path and os.path.isfile(self.path) else find_game_log()
@@ -162,10 +182,16 @@ class GameLogWatcher(threading.Thread):
                 continue
             try:
                 size = os.path.getsize(self.path)
-                if size < size_seen:          # the game started again and wrote a new log
-                    position = 0
+                with open(self.path, encoding="utf-8", errors="replace") as f:
+                    head = f.readline()
+                if size < size_seen or (first_line is not None and head != first_line):
+                    position = 0              # the game started again and wrote a new log
                     with self.lock:
                         self.state = LogState()
+                first_line = head
+                with self.lock:
+                    if self.state.started is None and position == 0:
+                        self.state.started = line_time(head)
                 size_seen = size
                 if size > position:
                     with open(self.path, encoding="utf-8", errors="replace") as f:
@@ -199,6 +225,20 @@ class GameLogWatcher(threading.Thread):
 
     def _parse(self, line, st, live):
         k = self.knowledge
+        if "{Join PU}" in line or "RequestFrontEnd] Started" in line or \
+                ("<Channel Disconnected>" in line and "eCVS_InGame" in line):
+            # Disconnected (e.g. "Remote Disconnect - player inactive" after the AFK timer), back to the menu,
+            # or into the universe again: the game drops your contracts
+            ts = line_time(line)
+            reason = re.search(r'reason="([^"]+)"', line)
+            with self.lock:
+                for m in st.missions.values():
+                    if not m["ended"]:
+                        m.update({"ended": True, "lost": True, "ended_ts": ts,
+                                  "lost_reason": reason.group(1) if reason else None})
+                if "{Join PU}" in line and ts is not None:
+                    st.started = ts
+            return
         if "Planet '" in line:
             m = RE_PLANET.search(line)
             if m:
@@ -230,6 +270,9 @@ class GameLogWatcher(threading.Thread):
                 self._learn_from_text(st, mission, objective_id, text)
         elif "ObjectiveUpserted" in line:
             m = RE_UPSERT.search(line)
+            if m and m.group(3) == "INPROGRESS":   # cargo is being loaded or unloaded for this objective
+                with self.lock:
+                    st.mission(m.group(1))["activity"].add(m.group(2))
             if m and m.group(3) == "COMPLETED":
                 with self.lock:
                     mission = st.mission(m.group(1))
@@ -239,17 +282,36 @@ class GameLogWatcher(threading.Thread):
                     ts = line_time(line)
                     if ts is None or abs(time.time() - ts) <= LIVE_WINDOW_S:
                         self._learn_presence(st, marker)
+        elif "Contract Complete:" in line and "Added notification" in line:
+            m = RE_COMPLETE.search(line)
+            if m:
+                with self.lock:
+                    st.mission(m.group(1))["completed"] = True
+        elif "Awarded" in line and "Added notification" in line:
+            m = RE_AWARDED.search(line)
+            ts = line_time(line)
+            if m and st.last_ended and ts is not None and ts - st.last_ended[1] <= 10:
+                with self.lock:   # "Awarded N aUEC" comes right after the contract that paid it ends
+                    mission = st.mission(st.last_ended[0])
+                    mission["awarded"] = int(re.sub(r"\D", "", m.group(1)) or 0)
+                    mission["completed"] = True
+                st.last_ended = None
         elif "<MissionEnded>" in line:   # completed, failed or abandoned
             m = RE_ENDED.search(line)
             if m:
                 with self.lock:
-                    st.mission(m.group(1))["ended"] = True
+                    mission = st.mission(m.group(1))
+                    mission["ended"] = True
+                    mission["ended_ts"] = line_time(line)
+                    st.last_ended = (m.group(1), mission["ended_ts"] or 0)
         elif "CreateMarker>" in line and "objectiveId [" in line:
             m = RE_MARKER.search(line)
             if m:
                 pos = tuple(float(v) for v in m.group(8, 9, 10))
                 with self.lock:
                     mission = st.mission(m.group(1))
+                    if mission["lost"]:   # the game brought it back: it was not dropped after all
+                        mission.update({"ended": False, "lost": False, "ended_ts": None})
                     mission["generator"], mission["contract"] = m.group(2), m.group(3)
                     mission["definition"] = m.group(4) or None
                     mission["markers"][m.group(5)] = (m.group(7), pos)
@@ -373,6 +435,47 @@ class GameLogWatcher(threading.Thread):
             mission["texts"]["telemetry:" + norm] = objective
 
     # ------------------------------------------------------------------ for N.I.X. Logistics
+    def session_started(self):
+        """When the running game session began (first line of Game.log), or None."""
+        with self.lock:
+            return self.state.started
+
+    def ended_missions(self):
+        """Contracts that ended in the game this session: {mission id: {"how": "completed" | "ended", "awarded": aUEC}}.
+        A handed-in contract is followed by "Awarded N aUEC" (older builds: "Contract Complete"); an abandoned or
+        failed one only ends. A just-ended contract waits a few seconds for its payout notice."""
+        now = time.time()
+        with self.lock:
+            return {mid: {"how": "completed" if m["completed"] else ("lost" if m["lost"] else "ended"),
+                          "awarded": m["awarded"], "reason": m.get("lost_reason")}
+                    for mid, m in self.state.missions.items()
+                    if m["ended"] and (m["completed"] or m["ended_ts"] is None or now - m["ended_ts"] > 15)}
+
+    def cargo_progress(self):
+        """What the game says about each contract's cargo: {mission id: {"pickup": state, "dropoff": state}}, where
+        state is "none" (nothing loaded/unloaded yet), "partial" (started, not finished) or "done" (all of it).
+        The game doesn't log amounts, only that loading or unloading happened and when an objective is finished."""
+        out = {}
+        with self.lock:
+            for mid, m in self.state.missions.items():
+                if m["ended"] and not m["completed"]:
+                    continue
+                entry = {}
+                for kind in ("pickup", "dropoff"):
+                    ids = {o for o in m["markers"] if o.startswith(kind)} | \
+                          {o for o in m["activity"] | m["done"] if o.startswith(kind)}
+                    if not ids:
+                        continue
+                    if ids <= m["done"]:
+                        entry[kind] = "done"
+                    elif (m["activity"] | m["done"]) & ids:
+                        entry[kind] = "partial"
+                    else:
+                        entry[kind] = "none"
+                if entry:
+                    out[mid] = entry
+        return out
+
     def contracts(self):
         """Open contracts with their pick-ups and drop-offs, newest first, for the planner."""
         st = self.state
@@ -427,9 +530,13 @@ class GameLogWatcher(threading.Thread):
                             drops.append({"place": label, "known": known, "commodity": None, "scu": None,
                                           "delivered": None, "done": objective_id in m["done"],
                                           "from": source_of(objective_id)})
+            hint = commodity_hint(m["contract"])
+            for d in drops:
+                if not d["commodity"]:
+                    d["commodity"] = hint
             out.append({"id": mission_id, "title": m["title"] or pretty_contract(m["contract"]),
                         "company": company_name(m["generator"]), "kind": m["contract"], "accepted": m["ts"],
-                        "pickups": pickups, "drops": drops})
+                        "commodity": hint, "pickups": pickups, "drops": drops})
         return out
 
     def stop(self):

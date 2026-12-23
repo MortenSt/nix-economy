@@ -39,13 +39,15 @@ STARTER_PLACES = [
     ("Stanton Gateway", "Pyro", "Pyro"), ("Checkmate Station", "Pyro I", "Pyro"),
     ("Monox Station", "Pyro II", "Pyro"), ("Levski", "Delamar", "Nyx"),
 ]
-# (name, cargo SCU). Values for the current game version; a value you enter yourself wins.
+# (name, cargo SCU, quantum fuel tank SCU or None). Game data 4.10.3-LIVE (star-citizen.wiki); the C1's tank is from
+# 4.10 PTU. Values you enter yourself win.
 STARTER_SHIPS = [
-    ("MISC Hull C", 4608), ("Crusader C2 Hercules Starlifter", 696), ("Crusader M2 Hercules Starlifter", 522),
-    ("Drake Caterpillar", 576), ("Argo RAFT", 192), ("MISC Freelancer MAX", 120), ("MISC Freelancer", 66),
-    ("MISC Starlancer MAX", 224), ("RSI Constellation Taurus", 174), ("RSI Zeus Mk II CL", 128),
-    ("CNOU Mustang Alpha", 4), ("Crusader Mercury Star Runner", 114), ("Crusader C1 Spirit", 64),
-    ("MISC Hull A", 64), ("Anvil Valkyrie", 90), ("Drake Cutlass Black", 46), ("Anvil Carrack", 456),
+    ("MISC Hull C", 4608, 21.9), ("Crusader C2 Hercules Starlifter", 696, 20.9),
+    ("Crusader M2 Hercules Starlifter", 522, 20.9), ("Drake Caterpillar", 576, 18.8), ("Argo RAFT", 192, 7.2),
+    ("MISC Freelancer MAX", 120, 6.4), ("MISC Freelancer", 66, 5.9), ("MISC Starlancer MAX", 224, 8.6),
+    ("RSI Constellation Taurus", 174, 7.7), ("RSI Zeus Mk II CL", 128, None), ("CNOU Mustang Alpha", 4, None),
+    ("Crusader Mercury Star Runner", 114, None), ("Crusader C1 Spirit", 64, 5.9), ("MISC Hull A", 64, 1.2),
+    ("Anvil Valkyrie", 90, None), ("Drake Cutlass Black", 46, 4.6), ("Anvil Carrack", 456, 20.9),
 ]
 COMPANIES = {
     "Covalex_Hauling": "Covalex", "RedWind_Hauling": "Red Wind", "LingFamilyHauling_Hauling": "Ling Family",
@@ -69,6 +71,10 @@ class Knowledge:
         self.data = {"places": {}, "ships": {}, "titles": {}, "commodities": {}, "bodies": {}, "scanned_logs": []}
         self.here = {"place": None, "body": None, "system": None, "ship": None, "player": None, "ts": 0}
         self._dirty = False
+        self.jumps = []           # finished quantum jumps, for N.I.X. Logistics to learn fuel use and distances
+        self._jump = None
+        self._fuel_before = None
+        self._last_place = None
         self._load()
         for planet, moons in STANTON.items():
             self.data["bodies"].setdefault(planet, {"planet": planet, "system": "Stanton"})
@@ -246,6 +252,41 @@ class Knowledge:
                 self.data["ships"][name] = {"first_seen": int(time.time())}
                 self._dirty = True
 
+    QT_TRAVELING = 4
+
+    def set_flight(self, ship, qt_fuel, qt_state, remaining_m, destination):
+        """Called for every telemetry frame. Measures a quantum jump: the fuel just before it, the fuel after it
+        and the distance it covered."""
+        with self.lock:
+            self.here.update({"qt_fuel": qt_fuel, "qt_state": qt_state})
+            if self.here.get("place"):
+                self._last_place = self.here["place"]
+            j = self._jump
+            if qt_state == self.QT_TRAVELING:
+                if j is None:
+                    self._jump = {"ship": ship, "fuel0": self._fuel_before, "dist": remaining_m or 0.0,
+                                  "last": remaining_m or 0.0, "from": self._last_place, "to": destination}
+                else:
+                    if remaining_m is not None:
+                        j["dist"] = max(j["dist"], remaining_m)
+                        j["last"] = remaining_m
+                    if destination:
+                        j["to"] = destination
+                return
+            if j is not None:
+                self._jump = None
+                if j["fuel0"] is not None and qt_fuel is not None and j["dist"] > 0:
+                    j.update({"fuel1": qt_fuel, "traveled": max(0.0, j["dist"] - j["last"]), "ts": time.time()})
+                    self.jumps.append(j)
+                    del self.jumps[:-20]
+            if qt_fuel is not None:
+                self._fuel_before = qt_fuel
+
+    def take_jumps(self):
+        with self.lock:
+            jumps, self.jumps = self.jumps, []
+        return jumps
+
     def set_player(self, name):
         self.here["player"] = name or None
 
@@ -305,18 +346,20 @@ class Knowledge:
                 if name.lower() not in known:
                     places.append({"name": f"{name} ({body})", "place": name, "body": body,
                                    "planet": self.planet_of(body), "system": system, "visited": False, "aliases": []})
-            ships = {name: None for name in self.data["ships"]}
-            starter = dict(STARTER_SHIPS)
-            for name in ships:
-                ships[name] = starter.get(name) or next((scu for s, scu in STARTER_SHIPS
-                                                         if s.split(" ", 1)[-1].lower() in name.lower()), None)
-            for name, scu in STARTER_SHIPS:
-                ships.setdefault(name, scu)
+            starter = {n: (scu, qt) for n, scu, qt in STARTER_SHIPS}
+
+            def specs(name):   # exact name, else the model name without the maker ("Hull C" in "MISC Hull C")
+                return starter.get(name) or next(((scu, qt) for n, scu, qt in STARTER_SHIPS
+                                                  if n.split(" ", 1)[-1].lower() in name.lower()), (None, None))
+            ships = {name: specs(name) for name in self.data["ships"]}
+            for name, scu, qt in STARTER_SHIPS:
+                ships.setdefault(name, (scu, qt))
             here = dict(self.here)
             here["label"] = self.label(here["place"]) if here["place"] else None
             return {
                 "places": sorted(places, key=lambda p: (p["system"] or "~", p["planet"] or "~", p["name"])),
-                "ships": [{"name": n, "scu": s, "flown": n in self.data["ships"]} for n, s in ships.items()],
+                "ships": [{"name": n, "scu": v[0], "qt_fuel": v[1], "flown": n in self.data["ships"]}
+                          for n, v in ships.items()],
                 "titles": [{"title": k, "company": v.get("company"), "count": v.get("count", 0)}
                            for k, v in sorted(self.data["titles"].items(), key=lambda kv: -kv[1].get("count", 0))],
                 "commodities": sorted(self.data["commodities"]),

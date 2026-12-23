@@ -248,6 +248,24 @@ class Tracker:
         jurisdiction = loc.jurisdiction.display_name if loc.HasField("jurisdiction") else ""
         return place, jurisdiction
 
+    @staticmethod
+    def _quantum(f):
+        """Quantum fuel (0-1) and quantum travel, sent only while you sit in the pilot seat. For N.I.X. Logistics."""
+        out = {"qt_fuel": None, "qt_state": 0, "qt_remaining_m": None, "qt_destination": None}
+        if not f.HasField("vehicle"):
+            return out
+        vs = f.vehicle.state
+        if vs.HasField("flight") and vs.flight.instruments.HasField("quantum_fuel"):
+            out["qt_fuel"] = vs.flight.instruments.quantum_fuel
+        if vs.HasField("quantum_travel"):
+            qt = vs.quantum_travel
+            out["qt_state"] = int(qt.state)
+            if qt.HasField("remaining_distance_m"):
+                out["qt_remaining_m"] = qt.remaining_distance_m
+            if qt.HasField("destination"):
+                out["qt_destination"] = qt.destination.display_name or qt.destination.id
+        return out
+
     def _ensure_session(self, now, new_balance):
         if self.session_id is not None and now - self.last_data > NEW_SESSION_GAP_S:
             self._end_session(self.last_data)
@@ -392,6 +410,7 @@ class Tracker:
             "seat": state.seat_name, "vehicle": f.vehicle.state.name if f.HasField("vehicle") else "",
             "crime_stat": state.crime_stat,
         }
+        self.context.update(self._quantum(f))
         if state.crime_stat < self.crime_stat:
             self.crime_stat_drop_ts = now
         self.crime_stat = state.crime_stat

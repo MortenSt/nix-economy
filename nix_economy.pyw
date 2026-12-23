@@ -17,7 +17,7 @@ import gamelog
 import history
 import i18n
 from knowledge import Knowledge
-import logistics_window
+from logistics_ui import LogisticsWindow
 from economy_core import APP_DIR, Database, Reader, Tracker, load_config, save_config
 from i18n import fmt_number, t
 
@@ -64,13 +64,13 @@ class App:
 
         # places, ships and contract titles learned while you play; read by N.I.X. Logistics
         self.knowledge = Knowledge(os.path.join(APP_DIR, "knowledge.json"))
-        logistics_window.set_provider(self._logistics_state)
         self.tracker = Tracker(self.db, notify=lambda kind, data: self.messages.put((kind, data)))
         self.reader = Reader(self.tracker, self._get_passphrase, notify=lambda kind, data: self.messages.put((kind, data)))
         self.reader.start()
         self.game_log = None
         if self.cfg.get("read_game_log"):
             self._start_game_log()
+        self.logistics = LogisticsWindow(self)   # second window; shown with the Logistics button or its key
         self.root.after(200, self._pump)
         self.root.after(1000, self._tick)
 
@@ -265,6 +265,7 @@ class App:
         self.cfg["language"] = code
         save_config(self.cfg)
         self._rebuild()
+        self.logistics.rebuild()
 
     def _change_scale(self, _=None):
         """A size picked from the list or typed in the box ("85", "85 %" or "85%")."""
@@ -291,12 +292,27 @@ class App:
             self._apply_scale(new)
 
     def _bind_zoom_keys(self):
-        self.root.bind_all("<Control-MouseWheel>", lambda e: self._zoom(1 if e.delta > 0 else -1))
+        self.root.bind_all("<Control-MouseWheel>", lambda e: self._zoom_in(e, 1 if e.delta > 0 else -1))
         for key in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
-            self.root.bind_all(key, lambda e: self._zoom(1))
+            self.root.bind_all(key, lambda e: self._zoom_in(e, 1))
         for key in ("<Control-minus>", "<Control-KP_Subtract>"):
-            self.root.bind_all(key, lambda e: self._zoom(-1))
-        self.root.bind_all("<Control-Key-0>", lambda e: self._apply_scale(1.0))
+            self.root.bind_all(key, lambda e: self._zoom_in(e, -1))
+        self.root.bind_all("<Control-Key-0>", lambda e: self._zoom_in(e, 0))
+
+    def _zoom_in(self, event, steps):
+        """Ctrl+wheel and Ctrl +/-/0 resize the window they happen in: this one or N.I.X. Logistics."""
+        logistics = getattr(self, "logistics", None)
+        try:
+            in_logistics = logistics is not None and logistics.win is not None and \
+                event.widget.winfo_toplevel() is logistics.win
+        except (AttributeError, KeyError, tk.TclError):
+            in_logistics = False
+        if in_logistics:
+            logistics.zoom(steps) if steps else logistics.apply_scale(1.0)
+        elif steps:
+            self._zoom(steps)
+        else:
+            self._apply_scale(1.0)
 
     def _apply_scale(self, new):
         new = min(SCALE_MAX, max(SCALE_MIN, round(new, 2)))
@@ -324,8 +340,10 @@ class App:
 
     def _rebuild(self):
         """Draw the whole window again (after a language or size change) and restore the last known state."""
+        logistics_win = getattr(getattr(self, "logistics", None), "win", None)
         for child in self.root.winfo_children():
-            child.destroy()
+            if child is not logistics_win:
+                child.destroy()
         self._style()
         self._build()
         # show the last known state again
@@ -411,6 +429,8 @@ class App:
         self.knowledge.set_player(d.get("player"))
         self.knowledge.learn_ship(d.get("vehicle"))
         self.knowledge.learn_location((d.get("location") or "").split(" › "))
+        self.knowledge.set_flight(d.get("vehicle"), d.get("qt_fuel"), d.get("qt_state", 0),
+                                  d.get("qt_remaining_m"), d.get("qt_destination"))
         self.balance.config(text=f"{fmt_number(d['balance'])} aUEC")
         parts = [d.get("player", ""), d.get("location", "")]
         if d.get("vehicle"):
@@ -490,15 +510,12 @@ class App:
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(t("history_title"), t("history_error", error=e), parent=self.root)
 
-    def _logistics_state(self):
-        """What N.I.X. Logistics reads (called from the local web server's thread)."""
-        watcher = self.game_log
-        return {"knowledge": self.knowledge.export(),
-                "game_log": {"enabled": watcher is not None, "contracts": watcher.contracts() if watcher else []}}
-
     def open_logistics(self):
-        if not logistics_window.open_window():
-            messagebox.showerror(t("btn_logistics"), t("logistics_error", port=logistics_window.PORT), parent=self.root)
+        self.logistics.toggle()
+
+    def _on_logistics_toggle(self, _):
+        """The show/hide key was pressed (it may come while the game has focus)."""
+        self.logistics.toggle()
 
     def end_session(self):
         if self.tracker.session_id is None:
@@ -639,6 +656,8 @@ class App:
         if self.game_log:
             self.game_log.stop()
         self.knowledge.save()
+        self.logistics.close()
+        save_config(self.cfg)
         session = self.tracker.end_session(closing=True)
         if session:
             self.show_summary(session)
