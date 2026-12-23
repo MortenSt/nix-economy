@@ -7,7 +7,7 @@ rem Usage:  build_exe.bat                      (uses "py -3")
 rem         build_exe.bat C:\path\python.exe   (a specific Python, 3.10 or newer, from python.org or uv)
 rem Anaconda Python can not be used: its .exe builds fail with "DLL load failed while importing _ctypes".
 cd /d "%~dp0"
-set "VERSION=1.1.0"
+set "VERSION=1.2.0"
 set "BPY=.venv-build\Scripts\python.exe"
 
 if exist "%BPY%" goto check
