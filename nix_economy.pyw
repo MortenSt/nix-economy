@@ -23,6 +23,18 @@ from i18n import fmt_number, t
 
 UI_SCALES = [0.75, 0.8, 0.9, 1.0, 1.25, 1.5, 2.0]   # quick choices in the size menu
 SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.5, 3.0, 0.05      # any custom size in between; Ctrl+wheel moves in steps
+OPACITIES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3)    # how solid the window is; Ctrl+Shift+wheel moves in steps
+OPACITY_MIN, OPACITY_STEP = 0.2, 0.05
+
+
+def parse_opacity(text, fallback=1.0):
+    """'80 %', '80' or '0.8' -> 0.8, kept between OPACITY_MIN and 1."""
+    try:
+        v = float(str(text).replace("%", "").replace(",", ".").strip())
+    except ValueError:
+        return fallback
+    v = v / 100 if v > 1 else v
+    return min(1.0, max(OPACITY_MIN, round(v, 2)))
 BASE_WIDTH, BASE_HEIGHT = 460, 700
 
 BG, PANEL, BORDER, TEXT, MUTED, GOLD, GREEN, RED = (
@@ -52,6 +64,8 @@ class App:
         root.configure(bg=BG)
         root.geometry(self._saved_geometry())
         root.attributes("-topmost", bool(self.cfg.get("always_on_top", False)))
+        self.opacity = parse_opacity(self.cfg.get("opacity", 1.0))
+        root.attributes("-alpha", self.opacity)
         self.hide_titlebar = bool(self.cfg.get("hide_titlebar", False))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._style()
@@ -196,6 +210,14 @@ class App:
         self.titlebar_var = tk.BooleanVar(value=self.hide_titlebar)
         ttk.Checkbutton(options, text=t("chk_hide_titlebar"), variable=self.titlebar_var,
                         command=lambda: self._set_titlebar(self.titlebar_var.get())).pack(side="left", padx=(self.px(12), 0))
+        # opacity: see the game through the window; also Ctrl+Shift+mouse wheel over it
+        self.opacity_choice = tk.StringVar(value=f"{round(self.opacity * 100)} %")
+        alpha = ttk.Combobox(options, textvariable=self.opacity_choice, values=[f"{round(v * 100)} %" for v in OPACITIES],
+                             width=6, font=("Segoe UI", self.fs(8)))   # editable: type any value, e.g. 65
+        alpha.pack(side="right")
+        self._label(options, t("lbl_opacity"), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(side="right", padx=(0, self.px(4)))
+        for ev in ("<<ComboboxSelected>>", "<Return>", "<FocusOut>"):
+            alpha.bind(ev, lambda _e: self._set_opacity(parse_opacity(self.opacity_choice.get(), self.opacity)))
         self.game_log_var = tk.BooleanVar(value=bool(self.cfg.get("read_game_log", False)))
         ttk.Checkbutton(body, text=t("chk_game_log"), variable=self.game_log_var, command=self._toggle_game_log).pack(
             anchor="w", padx=self.px(14), pady=(0, self.px(10)))
@@ -293,6 +315,7 @@ class App:
 
     def _bind_zoom_keys(self):
         self.root.bind_all("<Control-MouseWheel>", lambda e: self._zoom_in(e, 1 if e.delta > 0 else -1))
+        self.root.bind_all("<Control-Shift-MouseWheel>", lambda e: self._opacity_in(e, 1 if e.delta > 0 else -1))
         for key in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
             self.root.bind_all(key, lambda e: self._zoom_in(e, 1))
         for key in ("<Control-minus>", "<Control-KP_Subtract>"):
@@ -517,6 +540,10 @@ class App:
         """The show/hide key was pressed (it may come while the game has focus)."""
         self.logistics.toggle()
 
+    def _on_logistics_read(self, _):
+        """The reading key was pressed: show the frame, or read the contract under it."""
+        self.logistics.read_key_pressed()
+
     def end_session(self):
         if self.tracker.session_id is None:
             messagebox.showinfo(t("session_title"), t("no_session"), parent=self.root)
@@ -643,6 +670,28 @@ class App:
         self.root.deiconify()
         self.root.geometry(f"+{x}+{y}")
         self.root.attributes("-topmost", bool(self.cfg.get("always_on_top", False)))
+        self.root.attributes("-alpha", self.opacity)
+
+    def _set_opacity(self, value):
+        self.opacity = min(1.0, max(OPACITY_MIN, round(value, 2)))
+        self.root.attributes("-alpha", self.opacity)
+        if hasattr(self, "opacity_choice"):
+            self.opacity_choice.set(f"{round(self.opacity * 100)} %")
+        self.cfg["opacity"] = self.opacity
+        save_config(self.cfg)
+
+    def _opacity_in(self, event, steps):
+        """Ctrl+Shift+wheel: more or less see-through, for the window the mouse is over."""
+        logistics = getattr(self, "logistics", None)
+        try:
+            in_logistics = logistics is not None and logistics.win is not None and \
+                event.widget.winfo_toplevel() is logistics.win
+        except (AttributeError, KeyError, tk.TclError):
+            in_logistics = False
+        if in_logistics:
+            logistics.set_opacity(logistics.opacity + steps * OPACITY_STEP)
+        else:
+            self._set_opacity(self.opacity + steps * OPACITY_STEP)
 
     def _set_on_top(self):
         self.root.attributes("-topmost", self.on_top.get())

@@ -97,6 +97,7 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 | **Always on top** | Keeps the window above the game (use windowed or borderless mode) |
 | **Pick-up points from Game.log** | Optional, off by default. Shows where to collect a contract's cargo. See below. |
 | **Hide title bar** | Removes the Windows title bar for a cleaner overlay. Move the window by dragging the top row, close it with **✕**, and resize it with the grip in the bottom-right corner. Right-click the top row to bring the title bar back. |
+| **Opacity** | How solid the window is, from 100 % down to 20 %, so the game shows through it. Pick a value or type one, e.g. 65. **Ctrl + Shift + mouse wheel** over a window changes it in 5 % steps. |
 
 **Keyboard and mouse**
 
@@ -105,6 +106,7 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 | **Ctrl + mouse wheel** | Larger or smaller, in 5 % steps |
 | **Ctrl + Plus** / **Ctrl + Minus** | Larger or smaller, in 5 % steps |
 | **Ctrl + 0** | Back to 100 % |
+| **Ctrl + Shift + mouse wheel** | More or less see-through, in 5 % steps |
 
 **Overlay tip:** for the smallest overlay, set the size to 60–80 %, tick **Hide title bar** and fold away everything except **Contract**. The window shrinks to show just your balance and your tracked contract. The app remembers your choices.
 
@@ -114,13 +116,13 @@ Then click **Game Telemetry Passphrase** on the same page to copy your passphras
 
 A route, cargo and fuel planner in a second window with the same look as N.I.X. Economy: dark, any size, always on top if you like and without the Windows title bar if you like, so it can sit on top of the game in windowed or borderless mode. Enter your contracts with their pick-ups and drop-offs, and it orders the stops, tracks cargo load and quantum fuel, and shows earned and potential aUEC per hour.
 
-**Show and hide it** with the **Logistics** button, or with a key that works while you play (**Ctrl+Shift+L** unless you choose another under *Controls*). Click **▴** to fold it to one line that shows only the next stop; **▾** opens it again. **✕** hides it. Ctrl + mouse wheel or Ctrl +/− changes its size, as in the main window. Right-click the top row for *Always on top* and *Hide title bar*.
+**Show and hide it** with the **Logistics** button, or with a key that works while you play (**Ctrl+Shift+L** unless you choose another under *Controls*). Click **▴** to fold it to one line that shows only the next stop; **▾** opens it again. **✕** hides it. Ctrl + mouse wheel or Ctrl +/− changes its size, as in the main window, and Ctrl + Shift + mouse wheel its opacity (also under *Controls*). Right-click the top row for *Always on top* and *Hide title bar*.
 
 | Section | What it does |
 |---|---|
 | **Overview** | Earned, potential, time and aUEC per hour; cargo on board, quantum fuel, and how many of the game's 10 contract slots you use |
 | **Route** | The stops in order and what to load or unload at each. ▲▼ change the order, and **↻ Reset route** plans the best order again. At the first stop, **Done ✓** asks what you actually moved and the quantum fuel shown in NAV mode; the fuel reading teaches the planner the real distance of that route |
-| **From the game** | Contracts you accept (needs *Pick-up points from Game.log*) |
+| **From the game** | Hauling, courier, delivery and retrieval contracts you accept (needs *Pick-up points from Game.log*) |
 | **Add contract** | Name, reward, and a line per pick-up and drop-off. Big contracts are split into trips if they don't fit in the ship |
 | **Contracts** | Your active contracts, their progress and reward. **Edit** puts a contract back in the form to correct any detail, also how much has been picked up and delivered. **End ▾** abandons it, marks it as failed (bugged) or as completed: it leaves the route and its earnings so far stay. Ended contracts are listed below, where **Restore** makes one active again and **Forget** deletes it |
 | **Ship and location** | Your location, ship, cargo size, fuel tank, fuel now and quantum drive |
@@ -133,7 +135,13 @@ A route, cargo and fuel planner in a second window with the same look as N.I.X. 
 
 **It learns as you play.** Places you visit, ships you fly, contract titles and commodities are added to the lists by themselves. With **Pick-up points from Game.log** on, it also learns the named destinations in your contracts and, the first time you complete a pick-up or drop-off, the name of that place. Old logs in the game's `logbackups` folder are read once, so you start with what you have done before.
 
-**From the game.** With **Pick-up points from Game.log** on, the contracts you accept appear here with their cargo, pick-ups and drop-offs. Click **Fill form**, type the reward (the log doesn't say it) and click **Add contract**. A place the app can't name yet is shown in yellow, for example *near Daymar*; you can type the right name in the form. For contracts with several pick-ups and one drop-off the game only gives the total to deliver: it is shared evenly between the pick-ups as a yellow estimate, and when you correct one, the rest is shared again.
+**From the game.** With **Pick-up points from Game.log** on, the hauling, courier, delivery and retrieval contracts you accept appear here with their cargo, pick-ups and drop-offs. Bounties, patrols, story missions and other work are never listed, so they can't end up in the route (they still count toward the game's 10 contract slots). A contract counts as cargo work when its giver is a hauling company (Covalex, Ling Family, Red Wind and any new one), it is a courier, delivery or retrieval contract, it asks you to deliver SCU of cargo, or it has both a pick-up and a drop-off. A retrieval names its pick-up and drop-off only when you reach the wreck; until then you can type them yourself. A wreck or other site the app doesn't know is shown in yellow with its planet or moon, for example *Cutlass wreck site (Daymar)*, and isn't saved as a place. Click **Fill form**, type the reward (the log doesn't say it) and click **Add contract**. A place the app can't name yet is shown in yellow, for example *near Daymar*; you can type the right name in the form. Courier contracts don't say how much SCU they are: type it yourself. Amounts can have decimals for the small boxes, for example 0.25 or 0,25 SCU. For contracts with several pick-ups and one drop-off the game only gives the total to deliver: it is shared evenly between the pick-ups as a yellow estimate, and when you correct one, the rest is shared again.
+
+**Only the tracked contract is logged.** Since the game update of 25 December 2026, Game.log lists a contract's cargo only if the contract is tracked at the moment you accept it. The game tracks a new contract by itself when no other contract is tracked, so untrack your contracts before you accept the next one.
+
+**Read from screen (optional).** **📷 Read from screen** in *Add contract* shows a frame with a see-through middle. Place it over the contract in mobiGlas (title, Reward and PRIMARY OBJECTIVES) and click **Read**, or press **Ctrl+Shift+R** in the game. The app takes a picture of the area inside the frame, reads the text with Windows' own text recognition and fills in the form: title, every commodity, amount, pick-up and drop-off, and the reward when it can read it. Names it can't match to a place or commodity it knows are listed to check. It works for any contract, tracked or not, but the game must run in windowed or borderless mode. Like the Game.log option, reading the screen is not one of the interfaces RSI designates for third-party tools, so it is off until you turn it on (*Controls* → *Read contracts from the screen*). You start every reading yourself, and the picture and text of the last reading are kept in the app folder (*contract_read.png*, *contract_read.txt*) so you can see what was read.
+
+Windows reads the words well but often misreads the game's slanted digits, so the reward is read by the app's own small digit reader instead. It starts empty and learns from you: when you add a contract that was read from the screen, the reward in the form is taken as the right value for those digits, and when the game pays a contract in full, the payout corrects a reward that was typed wrong. Until it has seen every digit it fills in Windows' reading and asks you to check it; after a few contracts it reads the reward by itself. What it has learned is kept in *glyphs.json* in the app folder, made from your own screen only. It needs Pillow, which *start.bat* installs.
 
 **Contracts follow the game** (with *Pick-up points from Game.log* on). When you hand in a contract in the game, it is marked completed here and its earnings set to what the game actually paid. When you abandon it in the game, it is abandoned here too. The game drops all contracts when you leave the universe, by going back to the menu, being logged out for being AFK, or restarting, so those contracts are ended as abandoned here too. If one of them was wrong to end, click **Restore**.
 
@@ -189,6 +197,8 @@ Everything stays **on your own PC**. Nothing is shared with N.I.X., the author o
 | `config.json` | Your settings and your **telemetry passphrase**. Don't share this file. |
 | `history.html`, `history_<character>.html` | The history pages, made when you click *History* |
 | `knowledge.json` | What the app has learned: place names with their positions relative to a planet or moon, ships you have flown and the cargo sizes, contract titles, commodities, and which old logs it has read |
+| `contract_read.png`, `contract_read.txt` | Only with *Read contracts from the screen* on: the picture and text of the last contract you read |
+| `glyphs.json` | Only with *Read contracts from the screen* on: the game's digits as the reader has learned them from your contracts |
 | `Game.log` and old logs in `logbackups` (only if you turn on pick-up points) | Read only. Only what is listed under `knowledge.json` is kept. |
 | `logistics.json` | N.I.X. Logistics: your contracts, route, earnings, log, ship settings and measured route distances |
 

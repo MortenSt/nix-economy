@@ -15,8 +15,10 @@ import tkinter as tk
 from ctypes import wintypes
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import contract_reader
+import glyph_reader
 from economy_core import APP_DIR, save_config
-from i18n import fmt_number, t
+from i18n import fmt_number, fmt_scu, parse_scu, t
 from logistics_core import DRIVES, HULLC_SAFE, MAX_ACTIVE_CONTRACTS, Logistics
 
 BG, PANEL, BORDER, TEXT, MUTED, GOLD, GREEN, RED = (
@@ -24,8 +26,12 @@ BG, PANEL, BORDER, TEXT, MUTED, GOLD, GREEN, RED = (
 BLUE, FUEL = "#4cc9f0", "#ff9f1c"
 BASE_WIDTH, BASE_HEIGHT = 440, 760
 SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.5, 3.0, 0.05
+OPACITY_MIN = 0.2          # the window never becomes fully invisible
 SECTIONS = ["overview", "route", "game", "add", "contracts", "ship", "controls", "log"]
 DEFAULT_HOTKEY = "Ctrl+Shift+L"
+REWARD_STEP = 250                 # every contract reward seen so far is a multiple of 250 aUEC
+READ_HOTKEY = "Ctrl+Shift+R"      # read the contract under the frame
+FRAME_KEY = "#010203"             # the see-through inside of the reading frame (Windows)
 END_COLOURS = {"completed": "#3ddc97", "abandoned": "#7d8a99", "failed": "#ff6b6b"}
 
 
@@ -94,6 +100,11 @@ class LogisticsWindow:
         self.collapsed = set(self.cfg.get("collapsed", ["log", "controls"]))
         self.win = None
         self.hotkey = None
+        self.read_hotkey = None
+        self.read_frame = None
+        self.read_job = None
+        self.glyphs = glyph_reader.GlyphReader(os.path.join(APP_DIR, "glyphs.json")) if glyph_reader.available() else None
+        self.form_glyphs = None          # the reward's cut-out digits from the last screen reading
         self.last_ship = self.last_place = None
         self.game_contracts = []
         self.titles, self.commodities, self.flown = [], [], []
@@ -102,6 +113,8 @@ class LogisticsWindow:
         self._signature = {}
         self._pending_scale = None
         self.start_hotkey()
+        if self.cfg.get("screen_read"):
+            self.start_read_hotkey()
         if self.cfg.get("visible"):
             self.show()
         self.root.after(1500, self._tick)
@@ -181,6 +194,7 @@ class LogisticsWindow:
         self.win.geometry(self.cfg.get("geometry") or f"{self.px(BASE_WIDTH)}x{self.px(BASE_HEIGHT)}")
         self.win.protocol("WM_DELETE_WINDOW", self.hide)
         self.win.attributes("-topmost", bool(self.cfg.get("always_on_top", True)))
+        self.win.attributes("-alpha", self.opacity)
         self.win.bind("<Enter>", lambda _e: self._bind_wheel(True))
         self.win.bind("<Leave>", lambda _e: self._bind_wheel(False))
         self._sync()
@@ -204,6 +218,9 @@ class LogisticsWindow:
         self._save_geometry()
         if self.hotkey:
             self.hotkey.stop()
+        if self.read_hotkey:
+            self.read_hotkey.stop()
+        self.close_read_frame()
         self.core.save()
 
     def rebuild(self):
@@ -214,6 +231,224 @@ class LogisticsWindow:
         self._signature = {}
         self._style()
         self._build()
+
+    # ------------------------------------------------------------------ reading a contract from the screen
+    def set_screen_read(self, on, ask=True):
+        """Opt-in: reading contracts from a picture of the screen is the player's own choice, like Game.log."""
+        if on and ask and not self.cfg.get("screen_read"):
+            parent = self.win if self.win is not None and self.win.winfo_exists() else self.root
+            if not messagebox.askyesno(t("lg_read_optin_title"), t("lg_read_optin"), parent=parent):
+                if getattr(self, "screen_read_var", None) is not None:
+                    self.screen_read_var.set(False)
+                return False
+        self.cfg["screen_read"] = bool(on)
+        self._save_cfg()
+        if getattr(self, "screen_read_var", None) is not None:
+            self.screen_read_var.set(bool(on))
+        if on:
+            self.start_read_hotkey()
+        else:
+            if self.read_hotkey:
+                self.read_hotkey.stop()
+                self.read_hotkey = None
+            self.close_read_frame()
+        return bool(on)
+
+    def start_read_hotkey(self):
+        if self.read_hotkey:
+            self.read_hotkey.stop()
+            self.read_hotkey = None
+        combo = self.cfg.get("read_hotkey", READ_HOTKEY)
+        if combo:
+            self.read_hotkey = GlobalHotkey(combo, lambda: self.app.messages.put(("logistics_read", None)))
+            self.read_hotkey.start()
+
+    def read_key_pressed(self):
+        """The reading key: the first press shows the frame, the next ones read what is under it."""
+        if not self.cfg.get("screen_read"):
+            return
+        if self.read_frame is None:
+            self.open_read_frame()
+        else:
+            self.read_now()
+
+    def open_read_frame(self):
+        if not self.cfg.get("screen_read") and not self.set_screen_read(True):
+            return
+        if self.read_frame is not None:
+            self.read_frame.lift()
+            return
+        w = tk.Toplevel(self.root)
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg=GOLD)
+        try:
+            w.attributes("-transparentcolor", FRAME_KEY)   # Windows: the inside shows the game, clicks go through
+        except tk.TclError:
+            w.attributes("-alpha", 0.45)
+        w.geometry(self.cfg.get("read_frame") or "900x560+480+180")
+        bar = tk.Frame(w, bg=PANEL, highlightthickness=0)
+        bar.pack(fill="x")
+        self.read_label = tk.Label(bar, text=t("lg_read_frame", combo=self.cfg.get("read_hotkey", READ_HOTKEY)),
+                                   bg=PANEL, fg=GOLD, font=("Segoe UI", 9), anchor="w", cursor="fleur")
+        self.read_label.pack(side="left", fill="x", expand=True, padx=6, pady=3)
+        close = tk.Label(bar, text="✕", bg=PANEL, fg=MUTED, font=("Segoe UI", 10), cursor="hand2")
+        close.pack(side="right", padx=6)
+        close.bind("<Button-1>", lambda _e: self.close_read_frame())
+        read = tk.Label(bar, text=t("lg_read_button"), bg=GOLD, fg=BG, font=("Segoe UI", 9, "bold"), cursor="hand2",
+                        padx=10)
+        read.pack(side="right", padx=4, pady=2)
+        read.bind("<Button-1>", lambda _e: self.read_now())
+        hole = tk.Frame(w, bg=FRAME_KEY, highlightthickness=0)
+        hole.pack(fill="both", expand=True, padx=3, pady=(0, 3))
+        grip = tk.Label(w, text="◢", bg=GOLD, fg=BG, font=("Segoe UI", 9), cursor="bottom_right_corner")
+        grip.place(relx=1.0, rely=1.0, anchor="se")
+        drag = {}
+
+        def start(e):
+            drag.update(x=e.x_root, y=e.y_root, gx=w.winfo_x(), gy=w.winfo_y(), w=w.winfo_width(), h=w.winfo_height())
+
+        def move(e):
+            w.geometry(f"+{drag['gx'] + e.x_root - drag['x']}+{drag['gy'] + e.y_root - drag['y']}")
+
+        def size(e):
+            nw = max(240, drag["w"] + e.x_root - drag["x"])
+            nh = max(120, drag["h"] + e.y_root - drag["y"])
+            w.geometry(f"{nw}x{nh}")
+
+        for widget in (bar, self.read_label):
+            widget.bind("<Button-1>", start)
+            widget.bind("<B1-Motion>", move)
+        grip.bind("<Button-1>", start)
+        grip.bind("<B1-Motion>", size)
+        w.bind("<ButtonRelease-1>", lambda _e: self._save_read_frame())
+        self.read_frame, self.read_hole = w, hole
+
+    def _save_read_frame(self):
+        if self.read_frame is not None and self.read_frame.winfo_exists():
+            self.cfg["read_frame"] = self.read_frame.geometry()
+            self._save_cfg()
+
+    def close_read_frame(self):
+        if self.read_frame is not None:
+            self._save_read_frame()
+            try:
+                self.read_frame.destroy()
+            except tk.TclError:
+                pass
+        self.read_frame = None
+
+    def read_now(self):
+        """Picture the area inside the frame, recognise the text and fill the form. Runs in the background."""
+        if self.read_frame is None or self.read_job is not None:
+            return
+        self.read_frame.update_idletasks()
+        h = self.read_hole
+        region = (h.winfo_rootx(), h.winfo_rooty(), h.winfo_width(), h.winfo_height())
+        lists = {"places": sorted(self.core.places),
+                 "bodies": sorted(self.core.bodies), "commodities": list(self.commodities), "titles": list(self.titles)}
+        self.read_label.configure(text=t("lg_read_busy"), fg=TEXT)
+        result = {}
+
+        def work():
+            try:
+                shot = os.path.join(APP_DIR, "contract_read.png")
+                lines, words, _scale = contract_reader.recognise(region=region, save=shot, with_words=True)
+                with open(os.path.join(APP_DIR, "contract_read.txt"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+                result["contract"] = contract_reader.parse(lines, **lists)
+                if self.glyphs is not None:
+                    try:
+                        with glyph_reader.Image.open(shot) as img:
+                            box = glyph_reader.GlyphReader.reward_box(words, img.size)
+                            result["glyphs"] = glyph_reader.GlyphReader.cut(img, box) if box else []
+                    except (OSError, ValueError):
+                        result["glyphs"] = []
+            except Exception as e:  # noqa: BLE001 - shown to the player
+                result["error"] = str(e)
+
+        self.read_job = threading.Thread(target=work, daemon=True)
+        self.read_job.start()
+        self._wait_read(result)
+
+    def _wait_read(self, result):
+        if self.read_job is not None and self.read_job.is_alive():
+            self.root.after(150, lambda: self._wait_read(result))
+            return
+        self.read_job = None
+        if self.read_frame is not None:
+            self.read_label.configure(text=t("lg_read_frame", combo=self.cfg.get("read_hotkey", READ_HOTKEY)), fg=GOLD)
+        parent = self.win if self.win is not None and self.win.winfo_exists() else self.root
+        if "error" in result:
+            messagebox.showwarning(t("lg_title"), t("lg_read_failed", error=result["error"]), parent=parent)
+            return
+        c = result.get("contract") or {}
+        if not c.get("drops") and not c.get("pickups"):
+            messagebox.showwarning(t("lg_title"), t("lg_read_none"), parent=parent)
+            return
+        if self.win is None or not self.win.winfo_exists() or not self.win.winfo_viewable():
+            self.show()
+        self.fill_from_game(c)
+        note = t("lg_read_done")
+        self.form_glyphs = result.get("glyphs") or None
+        own, sure = None, False
+        if self.form_glyphs and self.glyphs is not None:
+            _text, own, sure = self.glyphs.read(self.form_glyphs, step=REWARD_STEP)
+        learned_all = self.glyphs is not None and glyph_reader.DIGITS <= set(self.glyphs.known())
+        guess = own if (own is not None and (learned_all or not c.get("reward"))) else c.get("reward")
+        if guess:
+            self.price_var.set(fmt_number(guess))
+        if not sure:
+            note += " " + t("lg_read_check_reward")
+        if c.get("unsure"):
+            note += " " + t("lg_read_unknown", names=", ".join(c["unsure"]))
+        self.form_note.configure(text=note)
+
+    # ------------------------------------------------------------------ learning the reward digits
+    def _learn_reward(self, contract, glyphs):
+        """The player added or corrected a contract whose reward was read from the screen: the reward in the form is
+        taken as the truth for those digits. What an earlier value taught is taken back first."""
+        if self.glyphs is None or not contract or not glyphs:
+            return
+        tag = str(contract["id"])
+        self.glyphs.forget(tag)
+        price = contract.get("price") or 0
+        if price and price % REWARD_STEP == 0:
+            self.glyphs.learn(glyphs, price, tag=tag)
+        contract["rewardGlyphs"] = glyphs
+        self.core.save()
+        try:
+            self.glyphs.save()
+        except OSError:
+            pass
+
+    def _learn_from_payouts(self):
+        """A contract the game paid: if the payout differs from the reward the player kept, but is exactly what the
+        digits read as, the kept reward was wrong; learn the payout instead. Then the digits are let go."""
+        if self.glyphs is None:
+            return
+        changed = False
+        for c in self.core.state["contracts"]:
+            glyphs = c.get("rewardGlyphs")
+            if not glyphs or self.core.is_open(c):
+                continue
+            paid = c.get("awarded")
+            if paid and paid != c.get("price"):
+                tag = str(c["id"])
+                saved = self.glyphs.forget(tag)
+                _text, value, _sure = self.glyphs.read(glyphs)
+                if value == paid:
+                    self.glyphs.learn(glyphs, paid, tag=tag)
+                elif saved:
+                    self.glyphs.learn(glyphs, c["price"], tag=tag)     # nothing new: keep what it had
+            del c["rewardGlyphs"]
+            changed = True
+        if changed:
+            self.core.save()
+            try:
+                self.glyphs.save()
+            except OSError:
+                pass
 
     # ------------------------------------------------------------------ keyboard shortcut
     def start_hotkey(self):
@@ -273,6 +508,33 @@ class LogisticsWindow:
         self.win.deiconify()
         self.win.geometry(f"+{x}+{y}")
         self.win.attributes("-topmost", bool(self.cfg.get("always_on_top", True)))
+        self.win.attributes("-alpha", self.opacity)
+
+    # ------------------------------------------------------------------ opacity
+    @property
+    def opacity(self):
+        try:
+            v = float(self.cfg.get("opacity", 1.0))
+        except (TypeError, ValueError):
+            v = 1.0
+        return min(1.0, max(OPACITY_MIN, v))
+
+    def set_opacity(self, value):
+        """How solid the window is (0.2-1): the game shows through. Ctrl+Shift+wheel over it changes it too."""
+        self.cfg["opacity"] = min(1.0, max(OPACITY_MIN, round(value, 2)))
+        self._save_cfg()
+        if self.win is not None:
+            self.win.attributes("-alpha", self.opacity)
+        if getattr(self, "opacity_var", None) is not None:
+            self.opacity_var.set(f"{round(self.opacity * 100)} %")
+
+    def _change_opacity(self, _e=None):
+        text = self.opacity_var.get().replace("%", "").replace(",", ".").strip()
+        try:
+            v = float(text)
+        except ValueError:
+            v = self.opacity * 100
+        self.set_opacity(v / 100 if v > 1 else v)
 
     # ------------------------------------------------------------------ size
     def zoom(self, steps):
@@ -459,6 +721,11 @@ class LogisticsWindow:
         self.form_mission = None
         self.editing = None   # id of the contract being changed, or None when adding
         row = tk.Frame(f, bg=BG)
+        row.pack(fill="x", pady=(0, self.px(4)))
+        self.button(row, t("lg_read_screen"), self.open_read_frame).pack(side="left")
+        self.label(row, t("lg_read_hint", combo=self.cfg.get("read_hotkey", READ_HOTKEY)), fg=MUTED,
+                   font=("Segoe UI", self.fs(8))).pack(side="left", padx=(self.px(6), 0))
+        row = tk.Frame(f, bg=BG)
         row.pack(fill="x")
         self.label(row, t("lg_contract_name"), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(anchor="w")
         self.name_var = tk.StringVar()
@@ -500,7 +767,7 @@ class LogisticsWindow:
         frame = tk.Frame(self.row_frames[kind], bg=BG)
         frame.pack(fill="x", pady=(self.px(2), 0))
         vars_ = {"place": tk.StringVar(value=place), "commodity": tk.StringVar(value=commodity),
-                 "scu": tk.StringVar(value=str(scu) if scu else "")}
+                 "scu": tk.StringVar(value=(fmt_scu(scu) if isinstance(scu, (int, float)) else str(scu)) if scu else "")}
         p = self.combo(frame, vars_["place"], self.core and sorted(self.core.places), width=22)
         p.pack(side="left", fill="x", expand=True)
         c = self.combo(frame, vars_["commodity"], self.commodities, width=12)
@@ -529,6 +796,7 @@ class LogisticsWindow:
         self.name_var.set("")
         self.price_var.set("")
         self.form_mission = None
+        self.form_glyphs = None
         self.form_note.configure(text="")
         self._set_editing(None)
 
@@ -557,8 +825,8 @@ class LogisticsWindow:
             self.add_row("pickup", p["location"], p["commodity"], p["amount"])
         for d in c["drops"]:
             self.add_row("drop", d["location"], d["commodity"], d["amount"])
-        self.up_var.set(str(c["pickedUp"]))
-        self.down_var.set(str(c["droppedOff"]))
+        self.up_var.set(fmt_scu(c["pickedUp"]))
+        self.down_var.set(fmt_scu(c["droppedOff"]))
         self._set_editing(c["id"])
         self.form_note.configure(text=t("lg_editing", name=c["name"]))
         self.win.after(50, lambda: self._scroll_to(self.frames["add"]))
@@ -571,10 +839,11 @@ class LogisticsWindow:
                 v = [row["vars"][k].get().strip() for k in ("place", "commodity", "scu")]
                 if not any(v):
                     continue
-                if not all(v) or not re.fullmatch(r"\d+", v[2]):
+                amount = parse_scu(v[2])
+                if not all(v) or not amount:
                     messagebox.showwarning(t("lg_title"), t("lg_line_incomplete"), parent=self.win)
                     return
-                lines[kind].append({"location": v[0], "commodity": v[1], "amount": int(v[2])})
+                lines[kind].append({"location": v[0], "commodity": v[1], "amount": amount})
         if not lines["pickup"] or not lines["drop"]:
             messagebox.showwarning(t("lg_title"), t("lg_need_lines"), parent=self.win)
             return
@@ -583,15 +852,19 @@ class LogisticsWindow:
             return
         if self.editing is not None:
             try:
-                up = int(re.sub(r"[^\d]", "", self.up_var.get()) or 0)
-                down = int(re.sub(r"[^\d]", "", self.down_var.get()) or 0)
+                up = parse_scu(self.up_var.get()) or 0
+                down = parse_scu(self.down_var.get()) or 0
             except ValueError:
                 return
             price = re.sub(r"[^\d]", "", self.price_var.get())
             for x in lines["pickup"] + lines["drop"]:
                 self._remember_place(x["location"])
-            self.core.update_contract(self.editing, self.name_var.get().strip(), int(price or 0),
-                                      lines["pickup"], lines["drop"], up, down)
+            before = next((x for x in self.core.state["contracts"] if x["id"] == self.editing), None)
+            old_price = before["price"] if before else None
+            changed = self.core.update_contract(self.editing, self.name_var.get().strip(), int(price or 0),
+                                                lines["pickup"], lines["drop"], up, down)
+            if changed and changed.get("rewardGlyphs") and changed["price"] != old_price:
+                self._learn_reward(changed, changed["rewardGlyphs"])
             self.clear_form()
             self.refresh(force=True)
             return
@@ -601,7 +874,9 @@ class LogisticsWindow:
         price = re.sub(r"[^\d]", "", self.price_var.get())
         for x in lines["pickup"] + lines["drop"]:
             self._remember_place(x["location"])
-        self.core.add_contract(self.name_var.get().strip(), int(price or 0), lines["pickup"], lines["drop"], self.form_mission)
+        added = self.core.add_contract(self.name_var.get().strip(), int(price or 0), lines["pickup"], lines["drop"],
+                                       self.form_mission)
+        self._learn_reward(added, self.form_glyphs)
         self.clear_form()
         self.refresh(force=True)
 
@@ -725,9 +1000,21 @@ class LogisticsWindow:
         self.on_top_var = tk.BooleanVar(value=bool(self.cfg.get("always_on_top", True)))
         ttk.Checkbutton(row, text=t("chk_on_top"), variable=self.on_top_var, style="L.TCheckbutton",
                         command=lambda: self._set_on_top(self.on_top_var.get())).pack(side="left")
+        self.screen_read_var = tk.BooleanVar(value=bool(self.cfg.get("screen_read")))
         self.no_bar_var = tk.BooleanVar(value=bool(self.cfg.get("hide_titlebar")))
         ttk.Checkbutton(row, text=t("chk_hide_titlebar"), variable=self.no_bar_var, style="L.TCheckbutton",
                         command=lambda: self._set_titlebar(self.no_bar_var.get())).pack(side="left", padx=(self.px(8), 0))
+        self.opacity_var = tk.StringVar(value=f"{round(self.opacity * 100)} %")
+        alpha = ttk.Combobox(row, textvariable=self.opacity_var, width=6, style="L.TCombobox", font=("Segoe UI", self.fs(8)),
+                             values=["100 %", "90 %", "80 %", "70 %", "60 %", "50 %", "40 %", "30 %"])
+        alpha.pack(side="right")
+        self.label(row, t("lbl_opacity"), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(side="right", padx=(0, self.px(4)))
+        for ev in ("<<ComboboxSelected>>", "<Return>", "<FocusOut>"):
+            alpha.bind(ev, self._change_opacity)
+        row = tk.Frame(f, bg=BG)
+        row.pack(fill="x", pady=(self.px(4), 0))
+        ttk.Checkbutton(row, text=t("chk_screen_read"), variable=self.screen_read_var, style="L.TCheckbutton",
+                        command=lambda: self.set_screen_read(self.screen_read_var.get())).pack(side="left")
         row = tk.Frame(f, bg=BG)
         row.pack(fill="x", pady=(self.px(4), self.px(2)))
         self.label(row, t("lg_hotkey"), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(side="left")
@@ -821,6 +1108,7 @@ class LogisticsWindow:
         """Places, ships, titles and commodities learned while playing; follow the ship and location in the game."""
         k = self.app.knowledge.export()
         self.core.places = {p["name"]: {"system": p["system"], "planet": p["planet"]} for p in k["places"]}
+        self.core.bodies = k.get("bodies", {})
         s = self.core.state
         used = {s["currentLocation"]} | {x["location"] for c in s["contracts"] for x in c["pickups"] + c["drops"]}
         for name in used:
@@ -871,6 +1159,7 @@ class LogisticsWindow:
             self._signature.pop("contracts", None)
         if watcher and self.core.sync_game(watcher.ended_missions(), watcher.session_started()):
             self._signature.pop("contracts", None)
+            self._learn_from_payouts()
 
     def refresh(self, force=False):
         """Redraws the parts that changed. The contract form is never redrawn, so typing is not disturbed."""
@@ -902,7 +1191,7 @@ class LogisticsWindow:
             text = t("lg_no_route")
         else:
             step = route[0]
-            acts = ", ".join(f"{t('lg_load') if a['type'] == 'LOAD' else t('lg_unload')} {fmt_number(a['amt'])} {a['comm']}"
+            acts = ", ".join(f"{t('lg_load') if a['type'] == 'LOAD' else t('lg_unload')} {fmt_scu(a['amt'])} {a['comm']}"
                              for a in step["actions"])
             text = f"▸ {step['loc']}: {acts}"
         self.next_label.configure(text=text)
@@ -917,7 +1206,7 @@ class LogisticsWindow:
         self.cards["time"].configure(text=f"{secs // 3600:02d}:{secs % 3600 // 60:02d}")
         self.cards["per_hour"].configure(text=fmt_number(st["per_hour"]))
         cap = s["shipCapacity"] or 1
-        self.cargo_text.configure(text=t("lg_cargo_load", load=fmt_number(s["currentLoad"]), cap=fmt_number(s["shipCapacity"]),
+        self.cargo_text.configure(text=t("lg_cargo_load", load=fmt_scu(s["currentLoad"]), cap=fmt_number(s["shipCapacity"]),
                                          n=len(self.core.active_contracts()), max=MAX_ACTIVE_CONTRACTS))
         self._draw_bar(self.cargo_bar, s["currentLoad"] / cap, GREEN)
         self.fuel_text.configure(text=t("lg_fuel", now=f"{s['currentFuelSCU']:.2f}", max=f"{s['shipMaxFuelSCU']:.2f}"))
@@ -962,7 +1251,7 @@ class LogisticsWindow:
             self.label(card, trip, bg=PANEL, fg=MUTED, font=("Segoe UI", self.fs(8))).pack(anchor="w", padx=self.px(8))
             for a in step["actions"]:
                 colour = GREEN if a["type"] == "LOAD" else GOLD
-                txt = f"{t('lg_load') if a['type'] == 'LOAD' else t('lg_unload')}  {fmt_number(a['amt'])} SCU {a['comm']}"
+                txt = f"{t('lg_load') if a['type'] == 'LOAD' else t('lg_unload')}  {fmt_scu(a['amt'])} SCU {a['comm']}"
                 line = self.label(card, txt, bg=PANEL, fg=colour, font=("Segoe UI", self.fs(9)))
                 line.pack(anchor="w", padx=self.px(8))
                 if len(names) > 1:
@@ -970,7 +1259,7 @@ class LogisticsWindow:
                                font=("Segoe UI", self.fs(7))).pack(anchor="w", padx=self.px(8))
             foot = tk.Frame(card, bg=PANEL)
             foot.pack(fill="x", padx=self.px(8), pady=(0, self.px(4)))
-            info = t("lg_after", load=fmt_number(step["load"]), fuel=f"{step['endFuel']:.2f}")
+            info = t("lg_after", load=fmt_scu(step["load"]), fuel=f"{step['endFuel']:.2f}")
             if not step["valid"]:
                 info = "⚠ " + t("lg_missing" if step.get("problem") == "missing" else "lg_invalid") + " · " + info
             self.label(foot, info, bg=PANEL, fg=RED if not step["valid"] else MUTED,
@@ -1001,7 +1290,7 @@ class LogisticsWindow:
                        fg=GREEN if a["type"] == "LOAD" else GOLD).pack(side="left")
             # start from what the game logged: nothing loaded/unloaded yet means 0, half-way means check it
             game = self.core.game_cargo(a["cId"], "pickup" if a["type"] == "LOAD" else "dropoff")
-            var = tk.StringVar(value="0" if game == "none" else str(a["amt"]))
+            var = tk.StringVar(value="0" if game == "none" else fmt_scu(a["amt"]))
             e = self.entry(row, var, width=8)
             e.pack(side="right")
             amounts.append(var)
@@ -1023,7 +1312,7 @@ class LogisticsWindow:
 
         def ok():
             try:
-                amts = [int(re.sub(r"[^\d]", "", v.get()) or 0) for v in amounts]
+                amts = [parse_scu(v.get()) or 0 for v in amounts]
                 fuel_value = float(fuel.get().replace(",", ".")) if fuel.get().strip() else None
             except ValueError:
                 return
@@ -1039,7 +1328,8 @@ class LogisticsWindow:
     def _render_game(self):
         f = self.frames["game"]
         added = {c.get("missionId") for c in self.core.state["contracts"]}
-        shown = [c for c in self.game_contracts if c["id"] not in added and c["id"] not in self.core.state["dismissedMissions"]]
+        shown = [c for c in self.game_contracts if c.get("cargo", True) and c["id"] not in added
+                 and c["id"] not in self.core.state["dismissedMissions"]]
         if "game" in self.collapsed or not self._changed("game", [self.game_on, len(self.game_contracts), shown]):
             return
         for child in f.winfo_children():
@@ -1077,18 +1367,20 @@ class LogisticsWindow:
             return [(f"{comm}: {', '.join(p['place'] for p in c['pickups'])} → {', '.join(d['place'] for d in c['drops'])}", known)]
         out = []
         for d in c["drops"]:
-            amount = f"{fmt_number(d['scu'])} SCU " if d.get("scu") else ""
+            amount = f"{fmt_scu(d['scu'])} SCU " if d.get("scu") else ""
             out.append((f"{amount}{d.get('commodity') or t('lg_cargo')}: {d.get('from') or '?'} → {d['place']}",
                         d["known"] and bool(d.get("from"))))
         if not c["drops"]:
             out = [(t("lg_pickup_at", place=p["place"]), p["known"]) for p in c["pickups"]]
-        return out
+        return out or [(t("lg_places_later"), False)]
 
     def _dismiss(self, c):
         self.core.dismiss_mission(c["id"])
         self.refresh(force=True)
 
     def fill_from_game(self, c):
+        if not c.get("cargo", True):
+            return   # bounties, patrols and other missions are not cargo for the planner
         if "add" in self.collapsed:
             self._toggle_section("add")
         self.clear_form()
@@ -1112,7 +1404,7 @@ class LogisticsWindow:
                 key = (src, comm(d))
                 if key in pick_rows:
                     v = pick_rows[key]["vars"]["scu"]
-                    v.set(str(int(v.get()) + d["scu"]) if d.get("scu") and v.get().isdigit() else "")
+                    v.set(fmt_scu(parse_scu(v.get()) + d["scu"]) if d.get("scu") and parse_scu(v.get()) else "")
                 else:
                     pick_rows[key] = self.add_row("pickup", src, comm(d), d.get("scu") or "")
                 self.add_row("drop", d["place"], comm(d), d.get("scu") or "")
@@ -1120,6 +1412,8 @@ class LogisticsWindow:
                 for p in c["pickups"]:
                     self.add_row("pickup", p["place"], c.get("commodity") or "")
                 self.add_row("drop")
+            if not self.rows["pickup"]:   # a retrieval before you reach the site: nothing known yet
+                self.add_row("pickup")
             note = ""
         blanks = [r for k in ("pickup", "drop") for r in self.rows[k] if not r["vars"]["scu"].get()]
         for r in blanks:
@@ -1138,15 +1432,17 @@ class LogisticsWindow:
         busy = {"on": False}
 
         def share(*_a):
-            total = drop["vars"]["scu"].get()
-            if not total.isdigit():
+            total = parse_scu(drop["vars"]["scu"].get())
+            if not total:
                 return
             open_rows = [p for p in picks if not p["typed"]]
-            rest = max(0, int(total) - sum(int(p["vars"]["scu"].get() or 0) for p in picks if p["typed"]))
+            rest = max(0, total - sum(parse_scu(p["vars"]["scu"].get()) or 0 for p in picks if p["typed"]))
+            whole = isinstance(total, int)
             busy["on"] = True
             for n, p in enumerate(open_rows):
-                part = rest if n == len(open_rows) - 1 else rest // (len(open_rows) - n)
-                p["vars"]["scu"].set(str(part))
+                left = len(open_rows) - n
+                part = rest if left == 1 else (rest // left if whole else round(rest / left, 3))
+                p["vars"]["scu"].set(fmt_scu(part))
                 rest -= part
                 self._mark(p["scu_entry"], True)
             busy["on"] = False
@@ -1221,8 +1517,8 @@ class LogisticsWindow:
         card.pack(fill="x", pady=(self.px(2), self.px(2)))
         self.label(card, c["name"], bg=PANEL, font=("Segoe UI", self.fs(9), "bold"), wraplength=self.px(390),
                    justify="left").pack(anchor="w", padx=self.px(8), pady=(self.px(4), 0))
-        goods = ", ".join(f"{fmt_number(x['scu'])} {x['name']}" for x in c["commodities"])
-        progress = t("lg_progress", up=fmt_number(c["pickedUp"]), down=fmt_number(c["droppedOff"]), total=fmt_number(c["totalSCU"]))
+        goods = ", ".join(f"{fmt_scu(x['scu'])} {x['name']}" for x in c["commodities"])
+        progress = t("lg_progress", up=fmt_scu(c["pickedUp"]), down=fmt_scu(c["droppedOff"]), total=fmt_scu(c["totalSCU"]))
         self.label(card, f"{goods} · {progress}", bg=PANEL, fg=MUTED, font=("Segoe UI", self.fs(8)),
                    wraplength=self.px(390), justify="left").pack(anchor="w", padx=self.px(8))
         return card
@@ -1241,7 +1537,7 @@ class LogisticsWindow:
 
     def _end(self, c, status):
         if c["pickedUp"] - c["droppedOff"] > 0 and status != "completed":
-            if not messagebox.askyesno(t("lg_title"), t("lg_abandon_cargo", n=fmt_number(c["pickedUp"] - c["droppedOff"]),
+            if not messagebox.askyesno(t("lg_title"), t("lg_abandon_cargo", n=fmt_scu(c["pickedUp"] - c["droppedOff"]),
                                                          name=c["name"]), parent=self.win):
                 return
         self.core.end_contract(c["id"], status)
@@ -1261,6 +1557,8 @@ class LogisticsWindow:
         if v is not None:
             digits = re.sub(r"[^\d]", "", v)
             self.core.set_price(c["id"], int(digits or 0))
+            if c.get("rewardGlyphs"):
+                self._learn_reward(c, c["rewardGlyphs"])
             self.refresh(force=True)
 
     def _render_ship(self):

@@ -185,6 +185,9 @@ def logistics_state():
          "pickups": [{"place": "near Daymar", "known": False, "done": False}],
          "drops": [{"place": "Seraphim Station (Crusader)", "known": True, "commodity": "Stims", "scu": 8, "delivered": 0,
                     "done": False, "from": "near Daymar"}]},
+        # not cargo: uses a contract slot, but is never offered to the planner
+        {"id": "5c0ffee1", "cargo": False, "title": "Bounty Hunter - Low Risk Target", "company": "Bounty Hunters Guild",
+         "commodity": None, "pickups": [], "drops": []},
     ]
     app.logistics.show()
     lg = app.logistics; L = lg.core; lg._sync()

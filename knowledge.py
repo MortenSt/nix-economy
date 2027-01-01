@@ -363,5 +363,6 @@ class Knowledge:
                 "titles": [{"title": k, "company": v.get("company"), "count": v.get("count", 0)}
                            for k, v in sorted(self.data["titles"].items(), key=lambda kv: -kv[1].get("count", 0))],
                 "commodities": sorted(self.data["commodities"]),
+                "bodies": {b: {"planet": self.planet_of(b), "system": self.system_of_body(b)} for b in self.data["bodies"]},
                 "here": here,
             }

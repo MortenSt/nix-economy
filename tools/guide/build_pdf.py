@@ -338,6 +338,8 @@ right = bullets([
     "<b>Ctrl + mouse wheel</b> over the window, or <b>Ctrl + Plus / Minus</b>, changes the size in 5 % steps. "
     "<b>Ctrl + 0</b> goes back to 100 %. This one is at 80 %.",
     "Tick <b>Always on top</b> and <b>Hide title bar</b> for a clean overlay.",
+    "<b>Opacity</b> (under <i>Controls</i>) lets the game show through the window, down to 20 %. "
+    "<b>Ctrl + Shift + mouse wheel</b> over a window changes it in 5 % steps.",
     "The window remembers its size, position and folded sections.",
 ])
 s.append(side(img, right, 92 * mm, cap="A compact overlay at 80 %: balance, tracked contract and pick-up point."))
@@ -396,14 +398,17 @@ s.append(P("The window has eight sections that fold away like the main window's:
            "<b>Log</b>. Ctrl + mouse wheel changes its size."))
 
 img = framed(pic("lg_game_c.png", width=74 * mm))
-right = [P("With <b>Pick-up points from Game.log</b> on, contracts you accept in the game appear here with their cargo, "
-           "pick-ups and drop-offs, and how many of your 10 contract slots are open in the game."),
+right = [P("With <b>Pick-up points from Game.log</b> on, the hauling, courier, delivery and retrieval contracts you "
+           "accept in the game appear here with their cargo, pick-ups and drop-offs, and how many of your 10 contract "
+           "slots are open in the game. A retrieval names its pick-up and drop-off only when you reach the wreck."),
+         P("Bounties, patrols, story missions and other work are never listed, so they can't end up in the route. They "
+           "still count toward the 10 slots: here 4 are open, one of them a bounty."),
          *bullets(["<b>Fill form</b> puts the contract in the <i>Add contract</i> form. Type the reward (the log doesn't "
                    "say it) and click <b>Add contract</b>.",
                    "<b>Hide</b> removes it from the list without adding it.",
                    "A place the app can't name yet is shown in yellow, like <i>near Daymar</i>. Type the right name in "
                    "the form; next time it is known."])]
-_blk = side(img, right, 74 * mm, cap="Three accepted contracts, from Covalex and Ling Family.")
+_blk = side(img, right, 74 * mm, cap="Three cargo contracts from Covalex and Ling Family. The fourth open contract, a bounty, is not listed.")
 s.append(KeepTogether([P("From the game", h2), _blk]))
 
 s.append(PageBreak())
@@ -448,6 +453,10 @@ right = [P("Name, reward, and one line per pick-up and drop-off: place, commodit
                    "<b>Several pick-ups, one drop-off</b>: the game only gives the total to deliver (574 SCU of waste "
                    "here). It is shared evenly between the pick-ups as yellow estimates. When you correct one "
                    "(Seraphim: 150), the rest is shared again.",
+                   "Amounts can have decimals, for the small boxes of courier contracts: 0.25 or 0,25 SCU.",
+                   "<b>Read from screen</b> (optional, off by default): place the frame over the contract in mobiGlas "
+                   "and click <b>Read</b> or press <b>Ctrl+Shift+R</b>. Windows' text recognition fills in the form. The reward "
+                   "is read by the app's own digit reader, which learns from the contracts you add and the payouts.",
                    "A line with something missing can't be added, and the planner warns before an 11th active contract."])]
 _blk = side(img, right, 74 * mm, cap="A Senior Rank waste contract with three pick-ups and one drop-off.")
 s.append(KeepTogether([P("Add contract", h2), _blk]))
@@ -482,7 +491,7 @@ right = [P("Ship and location", h3),
                    "earlier web version.",
                    "<b>Report</b>: a summary file. <b>Reset</b>: clears contracts, earnings and log, keeps ship settings "
                    "and measured routes.",
-                   "<b>Always on top</b>, <b>Hide title bar</b>, and the <b>show/hide key</b>."]),
+                   "<b>Always on top</b>, <b>Hide title bar</b>, <b>Opacity</b> and the <b>show/hide key</b>."]),
          P("Log", h3),
          P("What happened this session: contracts added, loaded, paid, abandoned, measured jumps and route changes.")]
 _blk = side(img, right, 74 * mm, cap="Hull C at Everus Harbor with a measured fuel use.")
@@ -546,6 +555,10 @@ s.append(table([
     ["knowledge.json", "What the app has learned: places and their positions relative to a planet or moon, ships, contract "
                        "titles, commodities, which old logs it has read"],
     ["history.html", "The history pages, made when you click History"],
+    ["contract_read.png / .txt", "Only with <i>Read contracts from the screen</i> on: the picture and text of the last "
+                                 "contract you read"],
+    ["glyphs.json", "Only with <i>Read contracts from the screen</i> on: the game's digits as the reader has learned "
+                    "them from your contracts"],
     ["Game.log, logbackups", "Only with the option on. Read only; what is learned goes into knowledge.json."],
 ], [42 * mm, W - 42 * mm]))
 s.append(Spacer(1, 4))

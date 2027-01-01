@@ -46,16 +46,45 @@ RE_COMPLETE = re.compile(r'Added notification "Contract Complete:.*?MissionId: \
 RE_ENDED = re.compile(r"<MissionEnded> Received MissionEnded push message for: mission_id ([0-9a-f-]{36})")
 RE_MARKER = re.compile(r"CreateMarker> Creating objective marker: missionId \[([0-9a-f-]{36})\], "
                        r"generator name \[([^\]]*)\], contract \[([^\]]*)\], contractDefinitionId\[([^\]]*)\], "
-                       r"objectiveId \[((pickup|dropoff)_[^\]]*)\].*?"
+                       r"objectiveId \[([^\]]*)\].*?"
                        r"zoneHostId \[(\d+)\], position \[x: (-?[\d.]+), y: (-?[\d.]+), z: (-?[\d.]+)\]")
 RE_NEW_OBJECTIVE = re.compile(r'Added notification "New Objective: (.+?): "\s.*?MissionId: \[([0-9a-f-]{36})\]'
                               r"(?:, ObjectiveId: \[([^\]]*)\])?")
 RE_UPSERT = re.compile(r"ObjectiveUpserted push message for: mission_id ([0-9a-f-]{36}) - objective_id (\S+) - "
                        r"state MISSION_OBJECTIVE_STATE_(\w+)")
-RE_DELIVER = re.compile(r"Deliver (\d+)\s*/\s*(\d+) SCU of (.+?) to (.+)$", re.I)
+RE_DELIVER = re.compile(r"Deliver (\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?) SCU of (.+?) to (.+)$", re.I)
 RE_COLLECT = re.compile(r"Collect (.+?) From (.+)$", re.I)
 RE_DELIVER_ITEM = re.compile(r"Deliver (.+?) To (.+)$")
-RE_ON_BODY = re.compile(r"^(.+?) on ([A-Z][\w' -]+)$")
+RE_GO_TO = re.compile(r"^Go to (?:the )?(.+)$", re.I)   # retrievals start with "Go to Constellation wreck site"
+RE_ON_BODY = re.compile(r"^(.+?) (?:on|above|orbiting) ([A-Z][\w' -]+)$")   # "Seraphim Station above Crusader"
+
+
+DELIVERY_WORDS = ("courier", "recoveritem", "retriev", "delivery", "deliver")
+
+
+def is_cargo_mission(generator, contract, texts=(), objective_ids=(), for_learning=False):
+    """Whether a contract is cargo work that N.I.X. Logistics plans: hauling, courier, delivery or retrieval.
+
+    Decided by what the contract is, not by a list of companies, so new kinds work by themselves:
+    - a giver named '..._Hauling' (Covalex, Ling Family, Red Wind, ...) or a courier giver,
+    - a contract named 'HaulCargo_...',
+    - an objective 'Deliver 0/974 SCU of Hydrogen to ...',
+    - a giver or contract named for courier, delivery or retrieval work ('FTL_RecoverItem_...'),
+    - any contract with both a pick-up and a drop-off objective, such as deliveries of 1 SCU containers.
+    Bounties, patrols, story and investigation missions have neither and stay out.
+    for_learning: only hauling and courier work, whose places are stations and outposts. Deliveries and
+    retrievals name wrecks and other temporary sites, which must not become places."""
+    gen, kind = (generator or "").lower(), (contract or "").lower()
+    if "hauling" in gen or gen.startswith("ftl_courier") or kind.startswith("haulcargo"):
+        return True
+    if any(RE_DELIVER.match(t or "") for t in texts):
+        return True
+    if for_learning:
+        return False
+    if any(w in gen or w in kind for w in DELIVERY_WORDS):
+        return True
+    ids = [o for o in objective_ids if o]
+    return any(o.startswith("pickup") for o in ids) and any(o.startswith("dropoff") for o in ids)
 
 
 def normalise_objective(text):
@@ -103,8 +132,15 @@ def describe(body, distance_km):
     return "surface", None, body
 
 
+def scu_number(text):
+    """'974' -> 974, '0.25' -> 0.25."""
+    x = float(text)
+    return int(x) if x == int(x) else x
+
+
 def split_place(text):
-    """'Covalex Distribution Center SNDCN on Hurston' -> ('Covalex Distribution Center SNDCN', 'Hurston')."""
+    """'Covalex Distribution Center SNDCN on Hurston' -> ('Covalex Distribution Center SNDCN', 'Hurston');
+    'Seraphim Station above Crusader' -> ('Seraphim Station', 'Crusader')."""
     m = RE_ON_BODY.match(text.strip())
     return (m.group(1).strip(), m.group(2).strip()) if m else (text.strip(), None)
 
@@ -307,17 +343,19 @@ class GameLogWatcher(threading.Thread):
         elif "CreateMarker>" in line and "objectiveId [" in line:
             m = RE_MARKER.search(line)
             if m:
-                pos = tuple(float(v) for v in m.group(8, 9, 10))
+                pos = tuple(float(v) for v in m.group(7, 8, 9))
                 with self.lock:
                     mission = st.mission(m.group(1))
                     if mission["lost"]:   # the game brought it back: it was not dropped after all
                         mission.update({"ended": False, "lost": False, "ended_ts": None})
                     mission["generator"], mission["contract"] = m.group(2), m.group(3)
                     mission["definition"] = m.group(4) or None
-                    mission["markers"][m.group(5)] = (m.group(7), pos)
                     if mission["ts"] is None:
                         mission["ts"] = line_time(line)
-                    text = mission["texts"].get(m.group(5))
+                    text = None
+                    if m.group(5).startswith(("pickup", "dropoff")):   # other steps ("go to the wreck site"):
+                        mission["markers"][m.group(5)] = (m.group(6), pos)   # only the giver above is kept
+                        text = mission["texts"].get(m.group(5))
                 if text:   # the notice came first
                     self._learn_from_text(st, mission, m.group(5), text)
 
@@ -329,8 +367,8 @@ class GameLogWatcher(threading.Thread):
     def _learn_from_text(self, st, mission, objective_id, text):
         """'Deliver 0/974 SCU of Hydrogen to Port Tressler' names the drop-off's position."""
         k = self.knowledge
-        gen = mission.get("generator") or ""
-        if not k or (gen and "Hauling" not in gen and gen != "FTL_Courier"):
+        if not k or (mission.get("generator") and
+                     not is_cargo_mission(mission.get("generator"), mission.get("contract"), (text,), for_learning=True)):
             return   # only hauling and courier contracts: other missions name wrecks, rooms and event sites
         place = None
         d = RE_DELIVER.match(text)
@@ -367,6 +405,15 @@ class GameLogWatcher(threading.Thread):
             k.add_spot(place, body, marker[1])
 
     # ------------------------------------------------------------------ for the N.I.X. Economy window
+    def _named_place(self, text):
+        """(label, known) for a place the game names in words, e.g. 'Seraphim Station above Crusader'."""
+        name, body = split_place(text)
+        if self.knowledge:
+            found = self.knowledge._find_place(name)
+            if found:
+                return self.knowledge.label(found), True
+        return (f"{name} ({body})" if body else name), False
+
     def _place_of(self, st, marker):
         """(label, known): 'Port Tressler (microTech)' when learned, else a description of where it is."""
         host, pos = marker
@@ -406,7 +453,9 @@ class GameLogWatcher(threading.Thread):
                     best = ((score, m["order"]), mission_id)
             if best is None:
                 return []
-            markers = [v for o, v in st.missions[best[1]]["markers"].items() if o.startswith("pickup")]
+            mission = st.missions[best[1]]
+            markers = [v for o, v in mission["markers"].items() if o.startswith("pickup")]
+            collect = [mission["texts"][o] for o in mission["texts"] if o.startswith("pickup")]
         result = []
         for host, pos in markers:
             body = self._body(st, host)
@@ -416,6 +465,15 @@ class GameLogWatcher(threading.Thread):
             place = ("station", name, body) if name else describe(body, math.dist((0, 0, 0), pos) / 1000)
             if place not in result:
                 result.append(place)
+        if not result:   # a marker inside a station names no body: use the words, "Collect ... From Seraphim Station above Crusader"
+            for text in collect:
+                c = RE_COLLECT.match(text)
+                if c:
+                    name, body = split_place(c.group(2))
+                    found = self.knowledge._find_place(name) if self.knowledge else None
+                    place = ("station", found or name, body)
+                    if place not in result:
+                        result.append(place)
         return result
 
     def note_tracked(self, contract_id, objective):
@@ -477,29 +535,62 @@ class GameLogWatcher(threading.Thread):
         return out
 
     def contracts(self):
-        """Open contracts with their pick-ups and drop-offs, newest first, for the planner."""
+        """Open contracts with their pick-ups and drop-offs, newest first, for the planner.
+
+        Every open contract is listed, because all of them use one of the game's 10 contract slots, but only
+        hauling, courier and delivery contracts have "cargo": True. The planner offers only those."""
         st = self.state
         out = []
         with self.lock:
             missions = [(mid, dict(m, markers=dict(m["markers"]), texts=dict(m["texts"]), done=set(m["done"])))
-                        for mid, m in st.missions.items() if not m["ended"] and (m["markers"] or m["texts"])]
+                        for mid, m in st.missions.items()
+                        if not m["ended"] and (m["markers"] or m["texts"] or m["generator"])]
         for mission_id, m in sorted(missions, key=lambda kv: -kv[1]["order"]):
             pickups, drops = [], []
 
+            def pickup_place(objective_id):
+                """Where a pick-up is: from its marker, or from the objective's words ("Collect Medical Supplies
+                From Seraphim Station above Crusader") when the marker sits inside a station and names no body."""
+                marker = m["markers"].get(objective_id)
+                label, known = self._place_of(st, marker) if marker else (None, False)
+                if known:
+                    return label, known
+                c = RE_COLLECT.match(m["texts"].get(objective_id, ""))
+                if c:
+                    named, named_known = self._named_place(c.group(2))
+                    if named_known:
+                        return named, True
+                    # an unknown site, e.g. a wreck: its name, with the planet or moon the marker is on
+                    body = self._body(st, marker[0]) if marker else None
+                    name = split_place(c.group(2))[0]
+                    return (f"{name} ({body})" if body and "(" not in named else named), False
+                return label, known
+
+            pickup_ids = sorted({o for o in list(m["markers"]) + list(m["texts"]) if o.startswith("pickup")})
+
             def source_of(objective_id):
                 """The pick-up for drop-off number i is pick-up number i (the game numbers them in pairs);
-                pick-ups without a marker of their own share the first one's place."""
-                index = objective_id.rsplit("_", 1)[-1] if objective_id.startswith("dropoff_") else None
-                twin = "pickup_" + objective_id[len("dropoff_"):] if index is not None else None
-                marker = m["markers"].get(twin) or next((v for o, v in sorted(m["markers"].items())
-                                                          if o.startswith("pickup")), None)
-                return self._place_of(st, marker)[0] if marker else None
+                pick-ups without a place of their own share the first one's place."""
+                twin = "pickup_" + objective_id[len("dropoff_"):] if objective_id.startswith("dropoff_") else None
+                for o in ([twin] if twin else []) + pickup_ids:
+                    label = pickup_place(o)[0] if o in pickup_ids else None
+                    if label:
+                        return label
+                return None
 
-            for objective_id, marker in sorted(m["markers"].items()):
-                if objective_id.startswith("pickup"):
-                    label, known = self._place_of(st, marker)
-                    if label and all(p["place"] != label for p in pickups):
-                        pickups.append({"place": label, "known": known, "done": objective_id in m["done"]})
+            for objective_id in pickup_ids:
+                label, known = pickup_place(objective_id)
+                if label and all(p["place"] != label for p in pickups):
+                    pickups.append({"place": label, "known": known, "done": objective_id in m["done"]})
+            if not pickup_ids:
+                # a retrieval names its pick-up and drop-off only when you reach the site; until then the
+                # "Go to Cutlass wreck site" step is where the cargo is
+                for key, text in sorted(m["texts"].items()):
+                    g = RE_GO_TO.match(text or "")
+                    if g and not key.startswith(("pickup", "dropoff")):
+                        name = split_place(g.group(1).strip())[0]
+                        if all(p["place"] != name for p in pickups):
+                            pickups.append({"place": name, "known": False, "done": False})
             seen_texts = set()
             for key, text in sorted(m["texts"].items()):
                 norm = normalise_objective(text)
@@ -516,11 +607,17 @@ class GameLogWatcher(threading.Thread):
                     label, known = self._place_of(st, m["markers"][key])
                     place = label or place
                 elif self.knowledge:
-                    name, _ = split_place(place)
+                    name, body = split_place(place)
                     found = self.knowledge._find_place(name)
-                    place = self.knowledge.label(found) if found else name
+                    if found:
+                        place = self.knowledge.label(found)
+                    else:
+                        marker = m["markers"].get(key)
+                        body = body or (self._body(st, marker[0]) if marker else None)
+                        place, known = (f"{name} ({body})" if body else name), False
                 drops.append({"place": place, "known": known, "commodity": d.group(3) if d else c.group(1),
-                              "scu": int(d.group(2)) if d else None, "delivered": int(d.group(1)) if d else None,
+                              "scu": scu_number(d.group(2)) if d else None,
+                              "delivered": scu_number(d.group(1)) if d else None,
                               "done": key in m["done"], "from": source_of(key)})
             if not drops:   # no notices: name the drop-off points from their markers
                 for objective_id, marker in sorted(m["markers"].items()):
@@ -534,7 +631,10 @@ class GameLogWatcher(threading.Thread):
             for d in drops:
                 if not d["commodity"]:
                     d["commodity"] = hint
-            out.append({"id": mission_id, "title": m["title"] or pretty_contract(m["contract"]),
+            out.append({"id": mission_id,
+                        "cargo": is_cargo_mission(m["generator"], m["contract"], m["texts"].values(),
+                                                  list(m["markers"]) + list(m["texts"])),
+                        "title": m["title"] or pretty_contract(m["contract"]),
                         "company": company_name(m["generator"]), "kind": m["contract"], "accepted": m["ts"],
                         "commodity": hint, "pickups": pickups, "drops": drops})
         return out

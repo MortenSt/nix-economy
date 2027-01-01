@@ -6,8 +6,11 @@ from it can be restored here.
 import copy
 import json
 import os
+import re
 import threading
 import time
+
+from i18n import scu_value
 
 MAX_ACTIVE_CONTRACTS = 10            # the game lets you hold at most 10 active contracts
 HULLC_SAFE = "MISC Hull C (safe config)"
@@ -50,6 +53,7 @@ class Logistics:
         self.lock = threading.RLock()
         self.state = default_state()
         self.places = {}          # label -> {"system", "planet"}; filled from what N.I.X. Economy knows
+        self.bodies = {}          # planet or moon -> {"system", "planet"}, for places it hasn't learned
         self.ships = {}           # ship name -> SCU (None = unknown)
         self.ship_tanks = {}      # ship name -> quantum fuel tank SCU (None = unknown)
         self.load()
@@ -267,8 +271,9 @@ class Logistics:
     def _recompute_load(state):
         """Cargo on board is what the active contracts have picked up and not yet delivered. An ended contract's
         cargo no longer counts: handed in, or no longer deliverable."""
-        state["currentLoad"] = sum(max(0, c["pickedUp"] - c["droppedOff"]) for c in state["contracts"]
-                                   if c["totalSCU"] - c["droppedOff"] > 0 and c["feedback"]["status"] not in ENDED_STATUSES)
+        state["currentLoad"] = scu_value(sum(max(0, c["pickedUp"] - c["droppedOff"]) for c in state["contracts"]
+                                             if c["totalSCU"] - c["droppedOff"] > 0
+                                             and c["feedback"]["status"] not in ENDED_STATUSES))
 
     def sync_cargo(self, progress):
         """Uses what the game logged about loading and unloading. progress: {mission id: {"pickup", "dropoff"}}.
@@ -361,11 +366,13 @@ class Logistics:
         if not s["sessionStartTS"]:
             s["sessionStartTS"] = int(time.time() * 1000)
         totals = {}
+        for x in pickups + drops:
+            x["amount"] = scu_value(x["amount"])
         for p in pickups:
-            totals[p["commodity"]] = totals.get(p["commodity"], 0) + p["amount"]
+            totals[p["commodity"]] = scu_value(totals.get(p["commodity"], 0) + p["amount"])
         contract = {"id": int(time.time() * 1000), "missionId": mission_id, "name": name or "Contract",
                     "commodities": [{"name": k, "scu": v} for k, v in totals.items()], "price": int(price or 0),
-                    "pickups": pickups, "drops": drops, "totalSCU": sum(p["amount"] for p in pickups),
+                    "pickups": pickups, "drops": drops, "totalSCU": scu_value(sum(p["amount"] for p in pickups)),
                     "pickedUp": 0, "droppedOff": 0, "feedback": {"status": "pending", "issues": [], "notes": ""}}
         while any(c["id"] == contract["id"] for c in s["contracts"]):
             contract["id"] += 1
@@ -391,16 +398,18 @@ class Logistics:
             return None
         old_up, old_down, old_paid = c["pickedUp"], c["droppedOff"], self._paid(c)
         totals = {}
+        for x in pickups + drops:
+            x["amount"] = scu_value(x["amount"])
         for p in pickups:
-            totals[p["commodity"]] = totals.get(p["commodity"], 0) + p["amount"]
+            totals[p["commodity"]] = scu_value(totals.get(p["commodity"], 0) + p["amount"])
         c.update({"name": name or c["name"], "price": int(price or 0), "pickups": pickups, "drops": drops,
                   "commodities": [{"name": k, "scu": v} for k, v in totals.items()],
-                  "totalSCU": sum(p["amount"] for p in pickups)})
+                  "totalSCU": scu_value(sum(p["amount"] for p in pickups))})
         up = old_up if picked_up is None else picked_up
         down = old_down if dropped_off is None else dropped_off
-        c["pickedUp"] = max(0, min(up, c["totalSCU"]))
-        c["droppedOff"] = max(0, min(down, c["pickedUp"]))
-        s["currentLoad"] = max(0, s["currentLoad"] + (c["pickedUp"] - old_up) - (c["droppedOff"] - old_down))
+        c["pickedUp"] = scu_value(max(0, min(up, c["totalSCU"])))
+        c["droppedOff"] = scu_value(max(0, min(down, c["pickedUp"])))
+        s["currentLoad"] = scu_value(max(0, s["currentLoad"] + (c["pickedUp"] - old_up) - (c["droppedOff"] - old_down)))
         s["earnings"] = max(0, s["earnings"] + self._paid(c) - old_paid)
         self.log("EDIT", "-", f"Changed {c['name']}")
         s["manualRoute"] = None
@@ -435,6 +444,22 @@ class Logistics:
         self.save()
 
     # ------------------------------------------------------------------ travel
+    def place_info(self, label):
+        """{"system", "planet"} for a place. A place it hasn't learned, such as a wreck in a delivery contract, is
+        placed by the planet or moon in its name: 'Constellation wreck site (Daymar)', 'near Daymar',
+        'Daymar (surface)'."""
+        p = self.places.get(label)
+        if p and p.get("system"):
+            return p
+        m = re.match(r"^near (.+)$", label or "") or re.search(r"\(([^()]+?)(?: surface)?\)$", label or "") \
+            or re.match(r"^(.+) \(surface\)$", label or "")
+        if m:
+            name = m.group(1).strip().lower()
+            for body, info in self.bodies.items():
+                if body.lower() == name and info.get("system"):
+                    return info
+        return p
+
     def travel(self, a, b):
         """(jumps, distance in Gm, measured) between two places."""
         if a == b:
@@ -442,7 +467,7 @@ class Logistics:
         memory = self.state["routeMemory"].get(route_key(a, b))
         if memory:
             return 0, memory["dist"], True
-        pa, pb = self.places.get(a), self.places.get(b)
+        pa, pb = self.place_info(a), self.place_info(b)
         if not pa or not pb or not pa.get("system") or not pb.get("system"):
             return 0, 45.0, False          # an unknown place: assume a trip within the system
         if pa["system"] == pb["system"]:
@@ -494,7 +519,7 @@ class Logistics:
                 fuel = max(0.0, fuel - need)
             valid, problem = True, None
             for a in step["actions"]:
-                load += a["amt"] if a["type"] == "LOAD" else -a["amt"]
+                load = scu_value(load + (a["amt"] if a["type"] == "LOAD" else -a["amt"]))
                 if load > cap:
                     valid, problem = False, "over"       # more cargo than the ship holds
                 elif load < 0:
@@ -512,25 +537,25 @@ class Logistics:
             left = c["pickedUp"]
             for p in c["pickups"]:
                 p["loaded"] = min(p["amount"], left)
-                left -= p["loaded"]
+                left = scu_value(left - p["loaded"])
             left = c["droppedOff"]
             for d in c["drops"]:
                 d["dropped"] = min(d["amount"], left)
-                left -= d["dropped"]
+                left = scu_value(left - d["dropped"])
         here, load, sequence = s["currentLocation"], s["currentLoad"], []
         for _ in range(500):
             tasks = []
             for c in sim:
                 for p in c["pickups"]:
-                    rest = p["amount"] - p["loaded"]
-                    room = cap - load
+                    rest = scu_value(p["amount"] - p["loaded"])
+                    room = scu_value(cap - load)
                     if rest > 0 and room > 0:   # a pick-up bigger than the free space is loaded in parts
                         tasks.append({"type": "LOAD", "line": p, "c": c, "loc": p["location"],
                                       "comm": p["commodity"], "amt": min(rest, room)})
-                on_board = sum(p["loaded"] for p in c["pickups"]) - sum(d["dropped"] for d in c["drops"])
+                on_board = scu_value(sum(p["loaded"] for p in c["pickups"]) - sum(d["dropped"] for d in c["drops"]))
                 if on_board > 0:
                     for d in c["drops"]:
-                        rest = d["amount"] - d["dropped"]
+                        rest = scu_value(d["amount"] - d["dropped"])
                         if rest > 0:
                             tasks.append({"type": "UNLOAD", "line": d, "c": c, "loc": d["location"],
                                           "comm": d["commodity"], "amt": min(rest, on_board)})
@@ -549,17 +574,17 @@ class Logistics:
 
             best = max(tasks, key=score)
             if best["type"] == "LOAD":
-                load += best["amt"]
-                best["line"]["loaded"] += best["amt"]
+                load = scu_value(load + best["amt"])
+                best["line"]["loaded"] = scu_value(best["line"]["loaded"] + best["amt"])
             else:
-                load -= best["amt"]
-                best["line"]["dropped"] += best["amt"]
+                load = scu_value(load - best["amt"])
+                best["line"]["dropped"] = scu_value(best["line"]["dropped"] + best["amt"])
             action = {"type": best["type"], "cId": best["c"]["id"], "comm": best["comm"], "amt": best["amt"]}
             if sequence and sequence[-1]["loc"] == best["loc"]:
                 same = next((a for a in sequence[-1]["actions"] if a["type"] == action["type"]
                              and a["cId"] == action["cId"] and a["comm"] == action["comm"]), None)
                 if same:
-                    same["amt"] += action["amt"]
+                    same["amt"] = scu_value(same["amt"] + action["amt"])
                 else:
                     sequence[-1]["actions"].append(action)
             else:
@@ -588,12 +613,13 @@ class Logistics:
             c = by_id.get(action["cId"])
             if not c:
                 continue
+            amount = scu_value(amount)
             if action["type"] == "LOAD":
-                c["pickedUp"] += amount
-                s["currentLoad"] += amount
+                c["pickedUp"] = scu_value(c["pickedUp"] + amount)
+                s["currentLoad"] = scu_value(s["currentLoad"] + amount)
             else:
-                c["droppedOff"] += amount
-                s["currentLoad"] -= amount
+                c["droppedOff"] = scu_value(c["droppedOff"] + amount)
+                s["currentLoad"] = scu_value(s["currentLoad"] - amount)
                 if c["totalSCU"] > 0 and c["price"] > 0:
                     payout = round(amount / c["totalSCU"] * c["price"])
                     s["earnings"] += payout

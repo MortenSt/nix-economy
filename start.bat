@@ -3,7 +3,7 @@ setlocal
 rem N.I.X. Economy launcher: sets itself up on first start, then opens the window.
 cd /d "%~dp0"
 
-if exist ".venv\Scripts\pythonw.exe" goto stubs
+if exist ".venv\Scripts\pythonw.exe" goto packages
 set "PY="
 where py >nul 2>nul && set "PY=py -3"
 if not defined PY where python >nul 2>nul && set "PY=python"
@@ -27,6 +27,10 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+
+:packages
+rem Packages added in later versions (Pillow, for the screen reader's own digit reader)
+".venv\Scripts\python.exe" -c "import PIL" >nul 2>nul || ".venv\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check -r requirements.txt
 
 :stubs
 if exist "gen\sc\game\telemetry\v1\api_pb2.py" goto run
