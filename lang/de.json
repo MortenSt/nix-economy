@@ -195,6 +195,8 @@
   "lg_fuel_tank": "Tank",
   "lg_fuel_now": "Treibstoff jetzt",
   "lg_drive": "Quantenantrieb",
+  "lg_drive_size": "Quantenantrieb (Größe {n})",
+  "lg_drive_standard": "Standard",
   "lg_in_game_ship": "Im Spiel: {ship}",
   "lg_in_game_place": "Im Spiel: {place}",
   "lg_type_scu": "Gib die Frachtkapazität dieses Schiffs einmal ein; sie wird gespeichert.",

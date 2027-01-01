@@ -19,7 +19,9 @@ import contract_reader
 import glyph_reader
 from economy_core import APP_DIR, save_config
 from i18n import fmt_number, fmt_scu, parse_scu, t
-from logistics_core import DRIVES, HULLC_SAFE, MAX_ACTIVE_CONTRACTS, Logistics
+from gamedata import DRIVES
+from knowledge import ship_data
+from logistics_core import HULLC_SAFE, MAX_ACTIVE_CONTRACTS, Logistics, base_ship
 
 BG, PANEL, BORDER, TEXT, MUTED, GOLD, GREEN, RED = (
     "#0b0f14", "#121922", "#1f2a36", "#d6dde6", "#7d8a99", "#f2b544", "#3ddc97", "#ff6b6b")
@@ -915,11 +917,12 @@ class LogisticsWindow:
             e.bind("<FocusOut>", lambda _e, c=cb: c())
             if key == "lg_cargo_scu":
                 self.scu_entry = e
-        self.label(f, t("lg_drive"), fg=MUTED, font=("Segoe UI", self.fs(8))).pack(anchor="w", pady=(self.px(4), 0))
-        self.drive_var = tk.StringVar(value=DRIVES[self.core.state["currentDriveKey"]]["name"])
-        drive = self.combo(f, self.drive_var, [d["name"] for d in DRIVES.values()], width=30, readonly=True)
-        drive.pack(anchor="w")
-        drive.bind("<<ComboboxSelected>>", lambda _e: self._set_drive())
+        self.drive_label = self.label(f, t("lg_drive"), fg=MUTED, font=("Segoe UI", self.fs(8)))
+        self.drive_label.pack(anchor="w", pady=(self.px(4), 0))
+        self.drive_var = tk.StringVar()
+        self.drive_box = self.combo(f, self.drive_var, [], width=40, readonly=True)
+        self.drive_box.pack(anchor="w")
+        self.drive_box.bind("<<ComboboxSelected>>", lambda _e: self._set_drive())
         self.reset_values_row = tk.Frame(f, bg=BG)
         self.reset_values_row.pack(fill="x", pady=(self.px(4), 0))
         self.game_values_label = self.label(self.reset_values_row, "", fg=MUTED, font=("Segoe UI", self.fs(8)))
@@ -930,7 +933,7 @@ class LogisticsWindow:
 
     def _ship_label(self, name):
         scu = self.core.ship_scu(name)
-        return f"{name}  ({fmt_number(scu)} SCU)" if scu else f"{name}  (SCU ?)"
+        return f"{name}  ({fmt_number(scu)} SCU)" if scu is not None else f"{name}  (SCU ?)"
 
     def _ship_from_label(self, label):
         return re.sub(r"\s+\((?:[\d\s.,\u00a0]+ SCU|SCU \?)\)$", "", label)
@@ -974,9 +977,19 @@ class LogisticsWindow:
         self.refresh(force=True)
 
     def _set_drive(self):
-        key = next((k for k, d in DRIVES.items() if d["name"] == self.drive_var.get()), "kama")
-        self.core.set_drive(key)
+        i = self.drive_box.current()
+        if i >= 0:
+            self.core.set_drive(self.core.drives_for(self.core.state["shipName"])[i])
         self.refresh(force=True)
+
+    def _drive_text(self, name):
+        """'Kama (Industrial C), standard'; with the size when the ship's drive size isn't known."""
+        size, kind, grade = DRIVES[name][:3]
+        text = f"{name} ({' '.join(x for x in (kind, grade) if x)})"
+        ship = self.core.state["shipName"]
+        if self.core.drive_size(ship) is None:
+            return f"S{size} {text}"
+        return f"{text}, {t('lg_drive_standard')}" if name == ship_data(base_ship(ship))[3] else text
 
     def _set_location(self, _=None):
         name = self.loc_var.get().strip()
@@ -1086,6 +1099,11 @@ class LogisticsWindow:
             self.core.reset()
             self.rebuild()
 
+    def start_session(self):
+        """N.I.X. Economy's session ended or a new one began: the overview starts from zero."""
+        self.core.start_session()
+        self.refresh()
+
     # ------------------------------------------------------------------ sections: log
     def _build_log(self, f):
         self.log_table = ttk.Treeview(f, columns=("time", "action", "where", "what"), show="headings", height=6, style="L.Treeview")
@@ -1126,6 +1144,8 @@ class LogisticsWindow:
             if s["shipName"] != here["ship"] and not (here["ship"] == "MISC Hull C" and s["shipName"] == HULLC_SAFE):
                 self.core.set_ship(here["ship"])
                 self._signature.pop("ship", None)
+        if self.core.sync_ship_values():
+            self._signature.pop("ship", None)
         if here.get("label") and here["label"] != self.last_place:
             self.last_place = here["label"]
             if s["currentLocation"] != here["label"]:
@@ -1573,18 +1593,21 @@ class LogisticsWindow:
             self.ship_box.configure(values=labels)
             self.ship_var.set(self._ship_label(s["shipName"]) if s["shipName"] != HULLC_SAFE else labels[-1])
             if self.win.focus_get() is not self.scu_entry:
-                self.scu_var.set(str(self.core.ship_scu(s["shipName"]) or ""))
-            self._mark(self.scu_entry, not self.core.ship_scu(s["shipName"]))
+                scu = self.core.ship_scu(s["shipName"])
+                self.scu_var.set("" if scu is None else str(scu))
+            self._mark(self.scu_entry, self.core.ship_scu(s["shipName"]) is None)
             self.loc_var.set(s["currentLocation"])
             self.fuel_tank_var.set(f"{s['shipMaxFuelSCU']:.2f}")
-        tank = self.core.ship_tank(s["shipName"])
-        if tank and not s["shipFuel"].get(s["shipName"]) and abs(tank - s["shipMaxFuelSCU"]) > 0.01:
-            s["shipMaxFuelSCU"] = tank   # the game's tank size for this ship, until you enter your own
-            s["currentFuelSCU"] = min(s["currentFuelSCU"], tank)
-            self.core.save()
-            self.fuel_tank_var.set(f"{tank:.2f}")
+        if self._changed("drive", [s["shipName"], s["currentDriveKey"]]):
+            drives = self.core.drives_for(s["shipName"])
+            if s["currentDriveKey"] not in drives:
+                drives = drives + [s["currentDriveKey"]]
+            size = self.core.drive_size(s["shipName"])
+            self.drive_label.configure(text=t("lg_drive_size", n=size) if size else t("lg_drive"))
+            self.drive_box.configure(values=[self._drive_text(d) for d in drives])
+            self.drive_var.set(self._drive_text(s["currentDriveKey"]))
         cargo, game_tank = self.core.game_values(s["shipName"])
-        parts = ([f"{fmt_number(cargo)} SCU"] if cargo else []) + ([t("lg_tank_value", n=f"{game_tank:.1f}")] if game_tank else [])
+        parts = ([f"{fmt_number(cargo)} SCU"] if cargo is not None else []) + ([t("lg_tank_value", n=f"{game_tank:.1f}")] if game_tank else [])
         self.game_values_label.configure(text=t("lg_game_values", values=" · ".join(parts)) if parts else t("lg_no_game_values"))
         if self.core.has_own_values(s["shipName"]) and parts:
             self.reset_values_button.pack(side="right")
@@ -1595,7 +1618,7 @@ class LogisticsWindow:
             note.append(t("lg_in_game_ship", ship=self.here["ship"]))
         if getattr(self, "here", {}).get("label"):
             note.append(t("lg_in_game_place", place=self.here["label"]))
-        if not self.core.ship_scu(s["shipName"]):
+        if self.core.ship_scu(s["shipName"]) is None:
             note.append(t("lg_type_scu"))
         measured = s["fuelRates"].get(self.core._rate_key())
         note.append(t("lg_rate_measured", rate=f"{measured:.1f}") if measured else t("lg_rate_book", rate=f"{s['calibratedRate']:.1f}"))

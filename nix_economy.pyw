@@ -85,6 +85,7 @@ class App:
         if self.cfg.get("read_game_log"):
             self._start_game_log()
         self.logistics = LogisticsWindow(self)   # second window; shown with the Logistics button or its key
+        self.logistics.start_session()           # closing the app ended the last session, also if the game isn't running
         self.root.after(200, self._pump)
         self.root.after(1000, self._tick)
 
@@ -442,8 +443,10 @@ class App:
             self.table.delete(item)
         self._update_totals()
         self._show_session_info()
+        self.logistics.start_session()   # also after a restart, when no session_end was seen
 
     def _on_session_end(self, session_id):
+        self.logistics.start_session()
         self.show_summary(session_id)
         self.session_id = None
 

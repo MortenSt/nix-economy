@@ -195,6 +195,8 @@
   "lg_fuel_tank": "Fuel tank",
   "lg_fuel_now": "Fuel now",
   "lg_drive": "Quantum drive",
+  "lg_drive_size": "Quantum drive (size {n})",
+  "lg_drive_standard": "standard",
   "lg_in_game_ship": "In the game: {ship}",
   "lg_in_game_place": "In the game: {place}",
   "lg_type_scu": "Type this ship's cargo size once; it is remembered.",

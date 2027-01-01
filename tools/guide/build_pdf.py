@@ -480,10 +480,13 @@ img = framed(pic("lg_ship_controls_c.png", width=74 * mm))
 right = [P("Ship and location", h3),
          *bullets(["<b>You are at</b> and <b>Ship</b> follow the game while N.I.X. Economy is connected. You can pick "
                    "something else; it follows again when you move or change ship.",
-                   "<b>Cargo SCU</b> and <b>Fuel tank</b> come from the game's values for common cargo ships (Hull C: "
-                   "4,608 SCU and a 21.9 SCU quantum tank). A value you type is remembered; <b>↺ Use game values</b> "
+                   "<b>Cargo SCU</b> and <b>Fuel tank</b> come from the game's values for your ship (Hull C: "
+                   "4,608 SCU and a 21.9 SCU quantum tank). Cargo is the cargo grid only, not ore "
+                   "pods or a salvage ship's buffer. A value you type is remembered; <b>↺ Use game values</b> "
                    "undoes it.",
                    "<b>Fuel now</b> is read from the ship while you sit in the pilot seat.",
+                   "<b>Quantum drive</b>: the drives that fit your ship's size, its standard drive first. The game doesn't "
+                   "tell which one is fitted, so pick yours if you have swapped it. It is remembered for each ship.",
                    "Each quantum jump measures the real fuel use per Gm for your ship and drive (24.6 mSCU/Gm here) and "
                    "the real distance between the two places."]),
          P("Controls", h3),

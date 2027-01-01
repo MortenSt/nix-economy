@@ -19,6 +19,10 @@ The Python files generated from them on first start (in `gen/`) are derived from
 
 Recipients take their licence to the SDK materials directly from RSI.
 
+## Ship and quantum drive data
+
+`gamedata.py` holds facts about ships and quantum drives (sizes, fuel use, speeds) from the Star Citizen Wiki's API, https://api.star-citizen.wiki.
+
 ## Bundled JavaScript (history page)
 
 | File | Project | Licence |

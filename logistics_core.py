@@ -10,7 +10,9 @@ import re
 import threading
 import time
 
+from gamedata import DRIVES
 from i18n import scu_value
+from knowledge import ship_data
 
 MAX_ACTIVE_CONTRACTS = 10            # the game lets you hold at most 10 active contracts
 HULLC_SAFE = "MISC Hull C (safe config)"
@@ -18,12 +20,8 @@ HULLC_SAFE_SCU = 2880
 # a contract is "active" until it is delivered, abandoned or failed, as in the game
 ENDED_STATUSES = ("completed", "abandoned", "failed")
 
-# quantum drives: speed (km/s), consumption (mSCU per Gm), spool (s)
-DRIVES = {
-    "kama": {"name": "Kama (Industrial C)", "speed": 319000, "rate": 26.0, "spool": 5.0},
-    "pontes": {"name": "Pontes (Industrial B)", "speed": 282000, "rate": 26.0, "spool": 4.5},
-    "ts2": {"name": "TS-2 (Military A)", "speed": 395000, "rate": 18.0, "spool": 4.0},
-}
+# the three drives of earlier versions and of the web page
+OLD_DRIVES = {"kama": "Kama", "pontes": "Pontes", "ts2": "TS-2"}
 # distances between Stanton's planets (Gm), used until a route has been measured with real fuel readings
 STANTON_GM = {("Hurston", "Crusader"): 32, ("Hurston", "ArcCorp"): 22, ("Hurston", "microTech"): 59,
               ("Crusader", "ArcCorp"): 42, ("Crusader", "microTech"): 58, ("ArcCorp", "microTech"): 59}
@@ -33,12 +31,18 @@ SYSTEM_GRAPH = {"Stanton": ["Terra", "Pyro", "Nyx"], "Pyro": ["Stanton", "Nyx", 
 
 def default_state():
     return {
-        "shipCapacity": 4608, "shipMaxFuelSCU": 21.9, "currentDriveKey": "kama", "calibratedRate": 26.0,
+        "shipCapacity": 4608, "shipMaxFuelSCU": 21.9, "currentDriveKey": "Kama", "calibratedRate": DRIVES["Kama"][3],
         "currentLocation": "Everus Harbor (Hurston)", "currentFuelSCU": 21.9, "currentLoad": 0,
         "contracts": [], "completedLegs": [], "earnings": 0, "routeMemory": {}, "sessionStartTS": None,
         "manualRoute": None, "shipName": "MISC Hull C", "shipSpecs": {}, "shipFuel": {}, "dismissedMissions": [],
         "fuelRates": {},   # "ship|drive" -> measured quantum fuel use (mSCU per Gm)
+        "shipDrives": {},  # ship -> the drive you chose for it; a ship that isn't here has its standard drive
     }
+
+
+def base_ship(name):
+    """The Hull C's safe configuration is the same ship with less cargo."""
+    return "MISC Hull C" if name == HULLC_SAFE else name
 
 
 def route_key(a, b):
@@ -92,10 +96,30 @@ class Logistics:
             if abs(state.get("shipFuel", {}).get(name, 0) - 8.6) < 0.01:
                 state["shipFuel"].pop(name)
         Logistics._recompute_load(state)
-        state.setdefault("fuelRates", {})
-        if state.get("currentDriveKey") not in DRIVES:
-            state["currentDriveKey"] = "kama"
+        Logistics._clean_drives(state)
         return state
+
+    @staticmethod
+    def _clean_drives(state):
+        """Earlier versions had three size 3 drives and one choice for all ships. That choice is kept for the ships it
+        fits. Fuel use measured with a drive that doesn't fit the ship is dropped: the tank size was wrong too."""
+        old = OLD_DRIVES.get(state.get("currentDriveKey"))
+        rates = {}
+        for key, rate in state["fuelRates"].items():
+            ship, _, drive = key.rpartition("|")
+            drive = OLD_DRIVES.get(drive, drive)
+            if drive in Logistics.drives_for(ship):
+                rates[f"{ship}|{drive}"] = rate
+        state["fuelRates"] = rates
+        if old:
+            for ship in {"MISC Hull C", base_ship(state["shipName"])}:
+                if old in Logistics.drives_for(ship):
+                    state["shipDrives"].setdefault(ship, old)
+        state["shipDrives"] = {s: d for s, d in state["shipDrives"].items() if d in DRIVES}
+        ship = base_ship(state["shipName"])
+        state["currentDriveKey"] = state["shipDrives"].get(ship) or Logistics.standard_drive(ship)
+        state["calibratedRate"] = state["fuelRates"].get(f"{ship}|{state['currentDriveKey']}") \
+            or DRIVES[state["currentDriveKey"]][3]
 
     def save(self):
         with self.lock:
@@ -122,7 +146,8 @@ class Logistics:
     def reset(self):
         with self.lock:
             keep = {k: self.state.get(k) for k in ("shipName", "shipSpecs", "shipFuel", "shipCapacity",
-                                                   "shipMaxFuelSCU", "currentDriveKey", "routeMemory")}
+                                                   "shipMaxFuelSCU", "currentDriveKey", "routeMemory", "shipDrives",
+                                                   "fuelRates", "calibratedRate")}
             self.state = default_state()
             self.state.update(keep)
         self.save()
@@ -149,7 +174,7 @@ class Logistics:
     def ship_scu(self, name):
         if name == HULLC_SAFE:
             return HULLC_SAFE_SCU
-        return self.state["shipSpecs"].get(name) or self.ships.get(name)
+        return self.state["shipSpecs"].get(name) or self.ships.get(name)      # 0 = no cargo grid, None = unknown
 
     def ship_tank(self, name):
         """Quantum fuel tank (SCU): the one you entered, else the game's value for this ship."""
@@ -163,7 +188,9 @@ class Logistics:
         if tank:
             s["shipMaxFuelSCU"] = tank
             s["currentFuelSCU"] = min(s["currentFuelSCU"], tank) if s["currentFuelSCU"] else tank
-        s["shipCapacity"] = self.ship_scu(name) or s["shipCapacity"]
+        scu = self.ship_scu(name)
+        s["shipCapacity"] = s["shipCapacity"] if scu is None else scu
+        s["currentDriveKey"] = s["shipDrives"].get(base_ship(name)) or self.standard_drive(name)
         self._use_rate()
         s["manualRoute"] = None
         self.save()
@@ -194,7 +221,7 @@ class Logistics:
         s["shipFuel"].pop(name, None)
         s["shipFuel"].pop(base, None)
         cargo, tank = self.game_values(name)
-        if cargo:
+        if cargo is not None:
             s["shipCapacity"] = cargo
         if tank:
             s["shipMaxFuelSCU"] = tank
@@ -210,17 +237,59 @@ class Logistics:
         s["currentFuelSCU"] = min(s["currentFuelSCU"], scu) if s["currentFuelSCU"] else scu
         self.save()
 
+    def sync_ship_values(self):
+        """Uses the game's cargo and tank size for the current ship, unless you typed your own. True if one changed."""
+        s = self.state
+        changed = False
+        scu = self.ship_scu(s["shipName"])
+        if scu is not None and scu != s["shipCapacity"]:
+            s["shipCapacity"] = scu
+            s["manualRoute"] = None
+            changed = True
+        tank = self.ship_tank(s["shipName"])
+        if tank and abs(tank - s["shipMaxFuelSCU"]) > 0.01:
+            s["shipMaxFuelSCU"] = tank
+            s["currentFuelSCU"] = min(s["currentFuelSCU"], tank)
+            changed = True
+        if changed:
+            self.save()
+        return changed
+
     def _rate_key(self):
-        name = "MISC Hull C" if self.state["shipName"] == HULLC_SAFE else self.state["shipName"]
-        return f"{name}|{self.state['currentDriveKey']}"
+        return f"{base_ship(self.state['shipName'])}|{self.state['currentDriveKey']}"
+
+    @staticmethod
+    def drive_size(ship):
+        """Size of the ship's quantum drive, None if unknown."""
+        return ship_data(base_ship(ship))[2]
+
+    @staticmethod
+    def standard_drive(ship):
+        """The drive the ship is sold with. For a ship the game data doesn't have: a common drive of its size."""
+        size, standard = ship_data(base_ship(ship))[2:]
+        return standard or {1: "Expedition", 2: "Odyssey", 4: "Allegro"}.get(size, "Kama")
+
+    @staticmethod
+    def drives_for(ship):
+        """Names of the drives that fit the ship, the standard one first. All drives if its size isn't known."""
+        size, known = ship_data(base_ship(ship))[2:]
+        standard = Logistics.standard_drive(ship)
+        names = [n for n, d in DRIVES.items() if size is None or d[0] == size]
+        if size is None:
+            return names
+        # size 4 drives are built for one ship each and can't be swapped
+        return [standard] + ([n for n in names if n != standard] if size < 4 or not known else [])
 
     def _use_rate(self):
         """Fuel use per Gm: measured for this ship and drive if possible, else the drive's book value."""
-        self.state["calibratedRate"] = self.state["fuelRates"].get(self._rate_key()) or DRIVES[self.state["currentDriveKey"]]["rate"]
+        self.state["calibratedRate"] = self.state["fuelRates"].get(self._rate_key()) \
+            or DRIVES[self.state["currentDriveKey"]][3]
 
     def set_drive(self, key):
+        """Remembers the drive fitted in the current ship."""
         if key in DRIVES:
             self.state["currentDriveKey"] = key
+            self.state["shipDrives"][base_ship(self.state["shipName"])] = key
             self._use_rate()
             self.save()
 
@@ -232,6 +301,8 @@ class Logistics:
         if gm < 0.5 or used <= 0:
             return None
         rate = used * 1000 / gm
+        if not self.ship_tank(self.state["shipName"]):
+            return None                        # without the tank size a fuel percentage says nothing
         key = self._rate_key()
         old = self.state["fuelRates"].get(key)
         self.state["fuelRates"][key] = round(rate if old is None else old * 0.7 + rate * 0.3, 2)
@@ -531,7 +602,8 @@ class Logistics:
 
     def _solve(self):
         s = self.state
-        cap = s["shipCapacity"]
+        # a ship without a cargo grid still gets a route, with its stops marked as more than the ship holds
+        cap = s["shipCapacity"] or 10**9
         sim = copy.deepcopy([c for c in s["contracts"] if self.is_open(c)])
         for c in sim:   # spread what is already picked up / dropped off over the lines, in order
             left = c["pickedUp"]
@@ -645,6 +717,16 @@ class Logistics:
         self.save()
 
     # ------------------------------------------------------------------ money
+    def start_session(self):
+        """Earned, time and aUEC per hour start again from zero, as N.I.X. Economy's session does. Contracts, cargo,
+        fuel and the route are kept. The clock starts now if there are active contracts, else with the next one."""
+        s = self.state
+        if s["earnings"]:
+            self.log("SESSION", "-", f"Session ended, earned {s['earnings']}")
+        s["earnings"] = 0
+        s["sessionStartTS"] = int(time.time() * 1000) if self.active_contracts() else None
+        self.save()
+
     def stats(self):
         s = self.state
         potential = sum(c["price"] for c in s["contracts"] if self.is_open(c))

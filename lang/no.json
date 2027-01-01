@@ -195,6 +195,8 @@
   "lg_fuel_tank": "Tank",
   "lg_fuel_now": "Drivstoff nå",
   "lg_drive": "Kvantemotor",
+  "lg_drive_size": "Kvantemotor (størrelse {n})",
+  "lg_drive_standard": "standard",
   "lg_in_game_ship": "I spillet: {ship}",
   "lg_in_game_place": "I spillet: {place}",
   "lg_type_scu": "Skriv lastekapasiteten til dette skipet én gang; den huskes.",

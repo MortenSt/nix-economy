@@ -120,16 +120,18 @@ A route, cargo and fuel planner in a second window with the same look as N.I.X. 
 
 | Section | What it does |
 |---|---|
-| **Overview** | Earned, potential, time and aUEC per hour; cargo on board, quantum fuel, and how many of the game's 10 contract slots you use |
+| **Overview** | Earned, potential, time and aUEC per hour; cargo on board, quantum fuel, and how many of the game's 10 contract slots you use. Earned, time and aUEC per hour start from zero with each new session; your contracts stay |
 | **Route** | The stops in order and what to load or unload at each. ▲▼ change the order, and **↻ Reset route** plans the best order again. At the first stop, **Done ✓** asks what you actually moved and the quantum fuel shown in NAV mode; the fuel reading teaches the planner the real distance of that route |
 | **From the game** | Hauling, courier, delivery and retrieval contracts you accept (needs *Pick-up points from Game.log*) |
 | **Add contract** | Name, reward, and a line per pick-up and drop-off. Big contracts are split into trips if they don't fit in the ship |
 | **Contracts** | Your active contracts, their progress and reward. **Edit** puts a contract back in the form to correct any detail, also how much has been picked up and delivered. **End ▾** abandons it, marks it as failed (bugged) or as completed: it leaves the route and its earnings so far stay. Ended contracts are listed below, where **Restore** makes one active again and **Forget** deletes it |
-| **Ship and location** | Your location, ship, cargo size, fuel tank, fuel now and quantum drive |
+| **Ship and location** | Your location, ship, cargo size, fuel tank, fuel now and quantum drive. The list shows the drives that fit your ship's size, with its standard drive first. Telemetry doesn't say which drive is fitted, so pick yours if you have swapped it; the choice is remembered for each ship. Cargo size is the ship's cargo grid only, not ore pods or a salvage ship's internal buffer |
 | **Controls** | Backup, Restore, Report, Reset, window options and the show/hide key |
 | **Log** | What you have done this session |
 
 **It follows the game.** While N.I.X. Economy is connected, the planner picks the ship you sit in and the place you are at. You can still choose something else; it follows again the next time you move or change ship. If a ship's cargo size isn't known, type it once and it is remembered.
+
+**Ship and drive data** (cargo, quantum tank, drive size and fuel use) is game data from the [Star Citizen Wiki](https://api.star-citizen.wiki), stored in `gamedata.py`. The app never contacts the wiki. After a game update, `python tools/fetch_gamedata.py` rebuilds the file.
 
 **It follows your route, not only its own.** If you fly somewhere else than the next planned stop, the route is planned again from where you are. While you sit in the pilot seat it reads your quantum fuel, and each quantum jump measures the fuel your ship and drive really use per Gm and the real distance between the two places, so the fuel estimates get better as you fly.
 

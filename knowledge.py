@@ -17,6 +17,9 @@ import re
 import threading
 import time
 
+from gamedata import SHIPS
+
+SPECIAL_EDITION = re.compile(r"Wikelo|PYAM|CitizenCon|Pirate$|^Vanduul ")   # listed once you have flown one
 SAME_SPOT_M = 5000          # two positions on one body closer than this are the same place
 MAX_SPOTS = 8
 
@@ -39,16 +42,6 @@ STARTER_PLACES = [
     ("Stanton Gateway", "Pyro", "Pyro"), ("Checkmate Station", "Pyro I", "Pyro"),
     ("Monox Station", "Pyro II", "Pyro"), ("Levski", "Delamar", "Nyx"),
 ]
-# (name, cargo SCU, quantum fuel tank SCU or None). Game data 4.10.3-LIVE (star-citizen.wiki); the C1's tank is from
-# 4.10 PTU. Values you enter yourself win.
-STARTER_SHIPS = [
-    ("MISC Hull C", 4608, 21.9), ("Crusader C2 Hercules Starlifter", 696, 20.9),
-    ("Crusader M2 Hercules Starlifter", 522, 20.9), ("Drake Caterpillar", 576, 18.8), ("Argo RAFT", 192, 7.2),
-    ("MISC Freelancer MAX", 120, 6.4), ("MISC Freelancer", 66, 5.9), ("MISC Starlancer MAX", 224, 8.6),
-    ("RSI Constellation Taurus", 174, 7.7), ("RSI Zeus Mk II CL", 128, None), ("CNOU Mustang Alpha", 4, None),
-    ("Crusader Mercury Star Runner", 114, None), ("Crusader C1 Spirit", 64, 5.9), ("MISC Hull A", 64, 1.2),
-    ("Anvil Valkyrie", 90, None), ("Drake Cutlass Black", 46, 4.6), ("Anvil Carrack", 456, 20.9),
-]
 COMPANIES = {
     "Covalex_Hauling": "Covalex", "RedWind_Hauling": "Red Wind", "LingFamilyHauling_Hauling": "Ling Family",
     "FTL_Courier": "FTL Courier", "FTL_RecoverItem": "FTL Courier",
@@ -57,6 +50,20 @@ COMPANIES = {
 
 def company_name(generator):
     return COMPANIES.get(generator, (generator or "").replace("_Hauling", "").replace("_", " "))
+
+
+_SHIP_NAMES = {n.lower(): n for n in SHIPS}
+
+
+def ship_data(name):
+    """(cargo SCU, quantum tank SCU, quantum drive size, standard drive) for a ship; None for what isn't known.
+    An unknown edition of a known ship ("... Best in Show Edition") gets that ship's values."""
+    low = re.sub(r"\s+", " ", name or "").strip().lower()
+    known = _SHIP_NAMES.get(low)
+    if known is None:
+        fits = [n for n in _SHIP_NAMES if low.startswith(n + " ")]
+        known = _SHIP_NAMES[max(fits, key=len)] if fits else None
+    return SHIPS[known] if known else (None, None, None, None)
 
 
 def system_name(text):
@@ -346,14 +353,11 @@ class Knowledge:
                 if name.lower() not in known:
                     places.append({"name": f"{name} ({body})", "place": name, "body": body,
                                    "planet": self.planet_of(body), "system": system, "visited": False, "aliases": []})
-            starter = {n: (scu, qt) for n, scu, qt in STARTER_SHIPS}
-
-            def specs(name):   # exact name, else the model name without the maker ("Hull C" in "MISC Hull C")
-                return starter.get(name) or next(((scu, qt) for n, scu, qt in STARTER_SHIPS
-                                                  if n.split(" ", 1)[-1].lower() in name.lower()), (None, None))
-            ships = {name: specs(name) for name in self.data["ships"]}
-            for name, scu, qt in STARTER_SHIPS:
-                ships.setdefault(name, (scu, qt))
+            # values you enter yourself in Logistics win over the game data
+            ships = {name: ship_data(name)[:2] for name in self.data["ships"]}
+            for name in SHIPS:
+                if not SPECIAL_EDITION.search(name):
+                    ships.setdefault(name, SHIPS[name][:2])
             here = dict(self.here)
             here["label"] = self.label(here["place"]) if here["place"] else None
             return {

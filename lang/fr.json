@@ -195,6 +195,8 @@
   "lg_fuel_tank": "Réservoir",
   "lg_fuel_now": "Carburant actuel",
   "lg_drive": "Moteur quantique",
+  "lg_drive_size": "Moteur quantique (taille {n})",
+  "lg_drive_standard": "de série",
   "lg_in_game_ship": "Dans le jeu : {ship}",
   "lg_in_game_place": "Dans le jeu : {place}",
   "lg_type_scu": "Saisissez une fois la capacité de ce vaisseau ; elle est mémorisée.",

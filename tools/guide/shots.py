@@ -211,7 +211,7 @@ def logistics_state():
     add("Junior Rank - Direct Medium Cargo Haul", 61500, "Everus Harbor (Hurston)", "Port Tressler (microTech)", "Agricultural Supplies", 96, "6a1c", 0, 0)
     L.state["earnings"] = 52250 + 127250 + 165250 + 188250
     L.state["currentFuelSCU"] = round(0.74 * 21.9, 2)
-    L.state["fuelRates"] = {"MISC Hull C|kama": 24.6}
+    L.state["fuelRates"] = {"MISC Hull C|Kama": 24.6}
     L.state["routeMemory"] = {"Everus Harbor (Hurston)_Seraphim Station (Crusader)": {"dist": 31.4, "count": 3},
                               "Port Tressler (microTech)_Seraphim Station (Crusader)": {"dist": 57.2, "count": 2}}
     L.state["calibratedRate"] = 24.6
