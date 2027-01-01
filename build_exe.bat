@@ -7,7 +7,7 @@ rem Usage:  build_exe.bat                      (uses "py -3")
 rem         build_exe.bat C:\path\python.exe   (a specific Python, 3.10 or newer, from python.org or uv)
 rem Anaconda Python can not be used: its .exe builds fail with "DLL load failed while importing _ctypes".
 cd /d "%~dp0"
-set "VERSION=1.2.0"
+set "VERSION=1.3.0"
 set "BPY=.venv-build\Scripts\python.exe"
 
 if exist "%BPY%" goto check
@@ -21,8 +21,6 @@ if not exist "%BPY%" (
   echo Could not create the build environment.
   exit /b 1
 )
-"%BPY%" -m pip install --quiet --disable-pip-version-check -r requirements.txt pyinstaller markdown
-if errorlevel 1 exit /b 1
 
 :check
 "%BPY%" -c "import os, sys; sys.exit(1 if os.path.exists(os.path.join(sys.base_prefix, \"conda-meta\")) else 0)"
@@ -32,6 +30,10 @@ if errorlevel 1 (
   echo with a Python from python.org or uv.
   exit /b 1
 )
+
+rem Every time, so packages added to requirements.txt later also reach an existing build environment
+"%BPY%" -m pip install --quiet --disable-pip-version-check -r requirements.txt pyinstaller markdown
+if errorlevel 1 exit /b 1
 
 if not exist gen mkdir gen
 "%BPY%" -m grpc_tools.protoc -Iproto --python_out=gen --grpc_python_out=gen proto\sc\game\telemetry\v1\api.proto proto\sc\game\telemetry\v1\types.proto
